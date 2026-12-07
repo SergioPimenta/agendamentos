@@ -151,7 +151,7 @@ export function AppShell({ variant }: { variant: 'client' | 'admin' }) {
             <Menu size={20} />
           </button>
         </header>
-        <main className="page-px mx-auto max-w-[1280px] py-8 lg:py-10">
+        <main className={`page-px mx-auto py-8 lg:py-10 ${location.pathname.startsWith('/admin/agenda') ? 'max-w-[2200px]' : 'max-w-[1280px]'}`}>
           <Outlet />
         </main>
       </div>
