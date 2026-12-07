@@ -23,6 +23,7 @@ interface ConexaStatus {
 const KIND: Record<string, string> = {
   reserva_cadastrada: 'Reserva cadastrada', reserva_editada: 'Reserva editada', reserva_cancelada: 'Reserva cancelada',
   sincronizacao: 'Conferência pela API', reserva: 'Reserva', outro: 'Outro aviso',
+  webhook_token: 'Aviso recusado (token)', webhook_erro: 'Falha ao tratar o aviso',
 };
 const WEBHOOKS = ['Reserva · Cadastro de Reserva', 'Reserva · Edição de Reserva', 'Reserva · Cancelamento de Reserva', 'Reserva Recorrente · Cadastro de Reserva Recorrente'];
 const stamp = (s: string) => `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}`;
@@ -87,7 +88,25 @@ export default function AdminConexa() {
             <Card className="p-5">
               <p className="text-[12px] font-semibold tracking-wide text-stone uppercase">Reservas vindas da Conexa</p>
               <p className="mt-2 font-display text-[28px] font-medium text-ink">{d.bookings_from_conexa}</p>
-              {d.pending_errors > 0 && <p className="text-[13px] text-rose">{d.pending_errors} aviso(s) parado(s) esperando ajuste.</p>}
+              {d.pending_errors > 0 && (
+                <>
+                  <p className="text-[13px] text-rose">{d.pending_errors} aviso(s) parado(s) esperando ajuste.</p>
+                  <Button
+                    className="mt-2"
+                    size="sm"
+                    variant="secondary"
+                    icon={<RotateCcw size={14} />}
+                    loading={busy === 'retry-all'}
+                    onClick={() => run('retry-all', async () => {
+                      const r = await api.post<{ total: number; fixed: number; still_failing: number; superseded: number }>('/admin/conexa/events/retry-all');
+                      const parts = [`${r.fixed} aplicado(s)`, r.still_failing ? `${r.still_failing} ainda parado(s)` : '', r.superseded ? `${r.superseded} já substituído(s) por aviso mais novo` : ''].filter(Boolean);
+                      return `Reprocessados: ${parts.join(', ')}.`;
+                    })}
+                  >
+                    Reprocessar todos
+                  </Button>
+                </>
+              )}
             </Card>
           </div>
 

@@ -27,10 +27,12 @@ process.env.CONEXA_WEBHOOK_TOKEN = 'segredo-conexa-de-teste';
 process.env.CONEXA_URL = `http://127.0.0.1:${mock.address().port}/api/v2`;
 process.env.CONEXA_TOKEN = 'token-de-teste';
 process.env.CONEXA_MIN_INTERVAL_MS = '0';
+process.env.CONEXA_AUTO_CREATE_CLIENTS = 'false'; // os testes de baixo cobrem o aviso parado; o bloco final liga a criação automática
 delete process.env.DB_HOST;
 
 const { createApp } = await import('../index.js');
 const { db } = await import('../db/index.js');
+const { config } = await import('../config.js');
 const { addDays, nowLocal } = await import('../utils/time.js');
 
 let server;
@@ -187,5 +189,62 @@ describe('Integração Conexa', () => {
     assert.match(st.last_sync.message, /Lidas 5 reservas, 4 na janela/);
     assert.equal(st.last_sync.status, 'ok');
     assert.equal((await call('POST', '/api/admin/conexa/test', { token: admin })).body.ok, true);
+  });
+});
+
+describe('Cliente criado automaticamente e reprocessamento em lote', () => {
+  it('com a criação automática, a reserva de cliente novo entra e o cadastro é criado com o código da Conexa', async () => {
+    config.conexa.autoCreateClients = true;
+    try {
+      const r = await hook(aviso({ bookingId: 7001, customer: { id: '901', name: 'Cliente Novo da Conexa', emails: ['novo.conexa@exemplo.com'] } }));
+      assert.equal(r.status, 200);
+      assert.equal(r.body.created, 1);
+      const u = await db.get("SELECT id, name, email, role, legacy_code, plan_id FROM users WHERE legacy_code = '901'");
+      assert.equal(u.role, 'client');
+      assert.equal(u.name, 'Cliente Novo da Conexa');
+      assert.equal(u.email, 'novo.conexa@exemplo.com');
+      assert.ok(u.plan_id, 'recebe o plano padrão');
+      const b = await bookingByLegacy(7001);
+      assert.equal(Number(b.user_id), Number(u.id));
+      const ev = (await call('GET', '/api/admin/conexa/status', { token: admin })).body.events[0];
+      assert.match(ev.message, /cadastrado automaticamente/);
+      // Outro aviso do mesmo cliente reaproveita o cadastro (não duplica).
+      await hook(aviso({ bookingId: 7002, customer: { id: '901', name: 'Cliente Novo da Conexa', emails: ['novo.conexa@exemplo.com'] }, startTime: iso(DAY, '15:00'), finalTime: iso(DAY, '16:00') }));
+      assert.equal(Number((await db.get("SELECT COUNT(*) AS n FROM users WHERE legacy_code = '901'")).n), 1);
+    } finally {
+      config.conexa.autoCreateClients = false;
+    }
+  });
+
+  it('e-mail que já é de outra conta não é reaproveitado: vai um endereço reservado, sem apagar ninguém', async () => {
+    config.conexa.autoCreateClients = true;
+    try {
+      const r = await hook(aviso({ bookingId: 7003, customer: { id: '902', name: 'Outro Cliente', emails: ['admin@harmonizeoser.com.br'] } }));
+      assert.equal(r.body.created, 1);
+      const u = await db.get("SELECT email FROM users WHERE legacy_code = '902'");
+      assert.match(u.email, /@sem-email.invalid$/);
+    } finally {
+      config.conexa.autoCreateClients = false;
+    }
+  });
+
+  it('reprocessar todos aplica os avisos parados e pula o antigo já substituído por um aviso mais novo', async () => {
+    // Dois avisos da mesma reserva ficam parados (cliente 903 ainda não existe e a criação automática está desligada).
+    const antigo = aviso({ bookingId: 7010, customer: { id: '903', name: 'Cliente Tardio', emails: [] }, startTime: iso(DAY, '09:00'), finalTime: iso(DAY, '10:00') });
+    const novo = aviso({ bookingId: 7010, customer: { id: '903', name: 'Cliente Tardio', emails: [] }, startTime: iso(DAY, '11:00'), finalTime: iso(DAY, '12:00') });
+    assert.equal((await hook(antigo)).body.errors, 1);
+    assert.equal((await hook(novo)).body.errors, 1);
+    // Cadastra o cliente à mão e reprocessa tudo.
+    await db.run("INSERT INTO users (name, email, password, role, legacy_code, created_at, updated_at) VALUES ('Cliente Tardio', 'tardio@exemplo.com', 'x', 'client', '903', '2026-01-01 00:00:00', '2026-01-01 00:00:00')");
+    const r = await call('POST', '/api/admin/conexa/events/retry-all', { token: admin });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.superseded, 1);
+    assert.ok(r.body.fixed >= 1);
+    // Ficou o horário do aviso MAIS NOVO (11:00), não o do antigo.
+    const b = await bookingByLegacy(7010);
+    assert.deepEqual([b.start_time, b.end_time], ['11:00', '12:00']);
+    assert.equal((await call('GET', '/api/admin/conexa/status', { token: admin })).body.pending_errors, 0);
+    // Só o administrador reprocessa.
+    assert.equal((await call('POST', '/api/admin/conexa/events/retry-all', { token: client })).status, 403);
   });
 });

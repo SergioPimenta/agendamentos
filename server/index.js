@@ -50,7 +50,8 @@ export async function createApp() {
   app.use(cors({ origin: config.isProd ? false : true }));
   // Comprime respostas (JSON e arquivos do front-end): o painel carrega bem mais rápido em conexões lentas.
   app.use(compression());
-  app.use(express.json({ limit: '200kb' }));
+  // Webhooks guardam o corpo bruto (req.rawBody): o Autentique assina esse texto exato com HMAC.
+  app.use(express.json({ limit: '200kb', verify: (req, _res, buf) => { if (req.originalUrl.startsWith('/api/webhooks/')) req.rawBody = buf; } }));
 
   // Resposta mínima, sem banco: serve para um monitor externo manter o processo acordado na hospedagem.
   app.get('/api/health', (_req, res) => res.json({ ok: true }));

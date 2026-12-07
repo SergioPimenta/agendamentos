@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { FileText, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { Download, FileText, Pencil, PenLine, Plus, RefreshCw, Send, Trash2, Upload } from 'lucide-react';
 import { contractBadge } from '../../components/contracts/ContractBadge';
 import { Button } from '../../components/ui/Button';
-import { EmptyState, ErrorState, Skeleton, useConfirm, useToast } from '../../components/ui/Feedback';
+import { Badge, EmptyState, ErrorState, Skeleton, useConfirm, useToast } from '../../components/ui/Feedback';
 import { Input, SearchInput, Select, Switch, Textarea } from '../../components/ui/Form';
 import { Modal } from '../../components/ui/Modal';
 import { DataTable, PageHeader, Td, Th } from '../../components/ui/Misc';
@@ -10,7 +10,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useApi, useDebounced } from '../../hooks/useApi';
 import { fmtDateFull, fmtMoney } from '../../lib/format';
 import { api } from '../../services/api';
-import type { Client, Contract } from '../../types';
+import type { Client, Contract, ContractSignature } from '../../types';
 import { ImportContractsModal } from './ImportContracts';
 
 const PER_PAGE = 25;
@@ -185,6 +185,118 @@ function ClientSelect({ value, onChange }: { value: { id: number; name: string }
   );
 }
 
+const SIGN_STATUS: Record<ContractSignature['status'], { label: string; tone: 'amber' | 'mist' | 'sage' | 'rose' }> = {
+  pending: { label: 'Aguardando assinatura', tone: 'amber' },
+  viewed: { label: 'Aberto, falta assinar', tone: 'mist' },
+  signed: { label: 'Assinado', tone: 'sage' },
+  rejected: { label: 'Recusado', tone: 'rose' },
+};
+const stampBR = (s: string) => (s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)} ${s.slice(11, 16)}` : '');
+
+/** Assinatura eletrônica (Autentique): envia o PDF do contrato para o cliente assinar e acompanha o andamento. */
+function SignaturePanel({ contractId, onSigned }: { contractId: number; onSigned: () => void }) {
+  const toast = useToast();
+  const [file, setFile] = useState<File | null>(null);
+  const [email, setEmail] = useState('');
+  const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState<number | null>(null);
+  const [error, setError] = useState('');
+  const list = useApi(() => api.get<{ signatures: ContractSignature[]; configured: boolean; sandbox: boolean }>(`/admin/contracts/${contractId}/signatures`), [contractId]);
+
+  const send = async () => {
+    if (!file) return setError('Escolha o PDF do contrato.');
+    setError('');
+    setSending(true);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      if (email.trim()) form.append('signer_email', email.trim());
+      await api.postForm(`/admin/contracts/${contractId}/signatures`, form);
+      toast.success('Contrato enviado para assinatura. O cliente recebe um e-mail do Autentique.');
+      setFile(null);
+      setEmail('');
+      list.reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível enviar.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const refresh = async (s: ContractSignature) => {
+    setBusy(s.id);
+    try {
+      const r = await api.post<{ signature: ContractSignature }>(`/admin/contracts/signatures/${s.id}/refresh`);
+      toast.success(`Situação: ${SIGN_STATUS[r.signature.status].label}.`);
+      list.reload();
+      if (r.signature.status === 'signed') onSigned();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Não foi possível atualizar.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const open = async (s: ContractSignature, kind: 'original' | 'signed') => {
+    setBusy(s.id);
+    try {
+      const r = await api.get<{ original: string | null; signed: string | null }>(`/admin/contracts/signatures/${s.id}/files`);
+      const url = r[kind];
+      if (!url) toast.error(kind === 'signed' ? 'O PDF assinado ainda não está disponível.' : 'Arquivo indisponível.');
+      else window.open(url, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Não foi possível abrir o arquivo.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="mt-6 border-t border-ink/8 pt-5" aria-label="Assinatura eletrônica">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <PenLine size={16} className="text-sage-700" aria-hidden />
+        <h3 className="text-[14px] font-semibold text-ink">Assinatura eletrônica</h3>
+        {list.data?.sandbox && <Badge tone="amber">Modo teste: sem validade</Badge>}
+      </div>
+
+      {list.data && !list.data.configured && <p className="mb-3 rounded-xl border border-ink/10 bg-sand/50 px-4 py-3 text-[13px] text-stone">A assinatura eletrônica ainda não está ligada neste servidor (falta o token do Autentique).</p>}
+
+      {list.data?.signatures.length ? (
+        <ul className="mb-4 flex flex-col gap-2">
+          {list.data.signatures.map((s) => (
+            <li key={s.id} className="rounded-xl border border-ink/10 bg-cream px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-[13.5px] font-medium text-ink">{s.signer_name}</p>
+                  <p className="truncate text-[12px] text-stone">{s.signer_email} · enviado em {stampBR(s.created_at)}{s.signed_at ? ` · assinado em ${stampBR(s.signed_at)}` : ''}</p>
+                </div>
+                <Badge tone={SIGN_STATUS[s.status].tone}>{SIGN_STATUS[s.status].label}</Badge>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button size="sm" variant="secondary" icon={<RefreshCw size={14} />} loading={busy === s.id} onClick={() => refresh(s)}>Atualizar situação</Button>
+                <Button size="sm" variant="ghost" icon={<Download size={14} />} disabled={busy === s.id} onClick={() => open(s, s.status === 'signed' ? 'signed' : 'original')}>{s.status === 'signed' ? 'Baixar assinado' : 'Ver PDF enviado'}</Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : list.data ? <p className="mb-4 text-[13px] text-stone">Este contrato ainda não foi enviado para assinatura.</p> : <Skeleton className="mb-4 h-14 rounded-xl" />}
+
+      {list.data?.configured && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {error && <div role="alert" className="rounded-xl border border-rose/25 bg-rose-dim px-4 py-3 text-[13px] text-rose sm:col-span-2">{error}</div>}
+          <label className="flex flex-col gap-1.5 sm:col-span-2">
+            <span className="text-[12px] font-semibold tracking-wide text-ink">PDF do contrato</span>
+            <input type="file" accept="application/pdf,.pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="rounded-xl border border-ink/10 bg-cream px-3 py-2 text-[13px] text-ink file:mr-3 file:rounded-lg file:border-0 file:bg-sage-dim file:px-3 file:py-1.5 file:text-[12.5px] file:font-medium" />
+            <span className="text-[12px] text-stone-light">Até 20 MB. O cliente assina pelo link que o Autentique manda por e-mail.</span>
+          </label>
+          <Input containerClassName="sm:col-span-2" label="E-mail de quem assina" type="email" placeholder="Em branco = e-mail do cadastro do cliente" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <div className="sm:col-span-2"><Button loading={sending} icon={<Send size={15} />} onClick={send}>Enviar para assinatura</Button></div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ContractForm({ open, contract, kinds, onClose, onSaved, onDelete }: { open: boolean; contract?: Contract; kinds: string[]; onClose: () => void; onSaved: () => void; onDelete: (c: Contract) => void }) {
   const toast = useToast();
   const [f, setF] = useState(blank);
@@ -276,6 +388,7 @@ function ContractForm({ open, contract, kinds, onClose, onSaved, onDelete }: { o
         <div className="sm:col-span-2"><Switch checked={f.active} onChange={(v) => setF((s) => ({ ...s, active: v }))} label="Contrato ativo" description="Desmarque para marcar como encerrado sem apagar o histórico." /></div>
         <Textarea containerClassName="sm:col-span-2" label="Observações" value={f.notes} onChange={set('notes')} placeholder="Anotações internas sobre o contrato" />
       </form>
+      {contract && <SignaturePanel contractId={contract.id} onSigned={onSaved} />}
     </Modal>
   );
 }

@@ -1,5 +1,9 @@
+import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
+import { DEFAULT_PLAN_NAME } from '../db/migrate.js';
+import { placeholderEmail } from '../utils/email.js';
 import { addDays, nowLocal, nowStamp, toMin } from '../utils/time.js';
 
 /**
@@ -132,6 +136,28 @@ async function clientFor(customerId, emails) {
   return null;
 }
 
+/**
+ * Cadastra o cliente que a Conexa mandou e que ainda não existe aqui (plano padrão, código da Conexa em legacy_code).
+ * Fica sem senha utilizável: ele entra pelo "esqueci a senha" / código de primeiro acesso, como os clientes importados.
+ * O e-mail só é usado se não pertencer a outra conta; senão (ou sem e-mail) vai um endereço reservado.
+ */
+async function createClientFromConexa(customerId, name, emails) {
+  const plan = await db.get('SELECT id FROM plans WHERE name = ? AND active = 1', [DEFAULT_PLAN_NAME]);
+  let email = '';
+  for (const e of emails) {
+    if (!(await db.get('SELECT id FROM users WHERE LOWER(email) = ?', [e]))) { email = e; break; }
+  }
+  const stamp = nowStamp();
+  const label = name || `Cliente Conexa nº ${customerId}`;
+  const r = await db.run(
+    `INSERT INTO users (name, email, password, role, phone, document, company, plan_id, legacy_code, notes, active, created_at, updated_at)
+     VALUES (?, ?, ?, 'client', '', '', '', ?, ?, ?, 1, ?, ?)`,
+    [label, email || placeholderEmail(`conexa${customerId}`), await bcrypt.hash(crypto.randomBytes(24).toString('base64url'), 10), plan?.id ?? null, customerId,
+      `Cadastrado automaticamente a partir de uma reserva da Conexa (cliente nº ${customerId}). Complete os dados.`, stamp, stamp],
+  );
+  return Number(r.insertId);
+}
+
 /* ---------------- gravação ---------------- */
 
 const result = (status, kind, message = '') => ({ status, kind, message });
@@ -161,9 +187,20 @@ export async function applyBooking(b) {
 
   const roomId = await roomFor(b.placeId, b.placeName);
   if (!roomId) return result('error', kind, `O local "${b.placeName || b.placeId}" da Conexa ainda não tem sala correspondente. Relacione em Integração Conexa e reprocesse.`);
-  const resolved = await clientFor(b.customerId, b.emails);
+  let resolved = await clientFor(b.customerId, b.emails);
+  let createdClient = false;
+  if (!resolved && !existing && config.conexa.autoCreateClients && b.customerId) {
+    try {
+      resolved = await createClientFromConexa(b.customerId, b.customerName, b.emails);
+      createdClient = true;
+    } catch (err) {
+      resolved = await clientFor(b.customerId, b.emails); // outro aviso pode ter criado o mesmo cliente agora há pouco
+      if (!resolved) return result('error', kind, `Não foi possível cadastrar o cliente nº ${b.customerId}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 380));
+    }
+  }
   const userId = resolved ?? (existing ? Number(existing.user_id) : null);
   if (!userId) return result('error', kind, `O cliente nº ${b.customerId || '?'}${b.customerName ? ` (${b.customerName})` : ''} não está cadastrado aqui. Cadastre ou importe o cliente e reprocesse.`);
+  const clientNote = createdClient ? ` Cliente nº ${b.customerId} (${b.customerName || 'sem nome'}) cadastrado automaticamente.` : '';
 
   const minutes = toMin(end.time) - toMin(start.time);
   const notes = [b.notes, `Reserva nº ${b.id} da Conexa${b.personName ? `, pessoa: ${b.personName}` : ''}.`].filter(Boolean).join(' ');
@@ -192,7 +229,7 @@ export async function applyBooking(b) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', '', ?, 1, ?, 0, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
     [`L${b.id}`, roomId, userId, start.date, start.time, end.time, `${start.date} ${start.time}`, `${start.date} ${end.time}`, notes, minutes, price, payment, paidAt, paidAt ? 'outro' : null, series, stamp, stamp, b.id],
   );
-  return result('created', kind);
+  return result('created', kind, `Reserva criada.${clientNote}`);
 }
 
 /* ---------------- registro ---------------- */
@@ -203,6 +240,23 @@ async function logEvent({ source, kind, ref, status, message, payload }) {
     [source, kind, ref ? String(ref).slice(0, 20) : null, status, String(message || '').slice(0, 400), payload ? JSON.stringify(payload).slice(0, 20_000) : null, nowStamp()],
   );
   return Number(r.insertId);
+}
+
+const lastProblem = new Map();
+/**
+ * Registra uma falha do webhook que não chegou a virar reserva (token recusado, erro inesperado...). Nunca lança.
+ * `throttleMs`: grava no máximo um registro desse tipo nesse intervalo (evita encher o histórico com tentativas repetidas).
+ * Nunca passe o token no `message` ou no `payload`.
+ */
+export async function logProblem({ kind, message, payload = null, throttleMs = 0 }) {
+  try {
+    const now = Date.now();
+    if (throttleMs && now - (lastProblem.get(kind) ?? 0) < throttleMs) return;
+    lastProblem.set(kind, now);
+    await logEvent({ source: 'webhook', kind, status: 'error', message, payload });
+  } catch (err) {
+    console.error('[conexa] não foi possível registrar a falha', err instanceof Error ? err.message : err);
+  }
 }
 
 /** Apaga o registro antigo (60 dias) para a tabela não crescer sem fim. */
@@ -252,18 +306,49 @@ export async function handleWebhook(body) {
 export async function retryEvent(eventId) {
   const ev = await db.get('SELECT * FROM conexa_events WHERE id = ?', [eventId]);
   if (!ev || !ev.payload) return null;
-  const r = await applyBooking(normalizeBooking(JSON.parse(ev.payload)));
+  const body = JSON.parse(ev.payload);
+  // O registro pode guardar um aviso só ou a lista inteira (falha inesperada ao tratar o webhook).
+  const items = Array.isArray(body?.bookings) ? body.bookings : Array.isArray(body) ? body : [body];
+  let r = result('unchanged', ev.kind);
+  for (const item of items) {
+    r = await applyBooking(normalizeBooking(item));
+    if (!OK_STATUS.has(r.status)) break;
+  }
   const status = OK_STATUS.has(r.status) ? 'ok' : r.status;
   await db.run('UPDATE conexa_events SET status = ?, message = ?, kind = ? WHERE id = ?', [status, (r.message || 'Reprocessada.').slice(0, 400), r.kind, eventId]);
   return { status, message: r.message };
 }
 
-/** Reprocessa todos os erros que citam o local (ao relacionar uma sala). */
+/**
+ * Reprocessa todos os avisos parados, do mais antigo para o mais novo.
+ * Um aviso antigo já substituído por outro mais recente da mesma reserva NÃO é reaplicado (desfaria uma edição ou
+ * cancelamento posterior): fica como "ignorado". Só o último aviso de cada reserva é tentado de novo.
+ */
+export async function retryAllErrors() {
+  const rows = await db.query("SELECT id, booking_ref FROM conexa_events WHERE status = 'error' AND payload IS NOT NULL ORDER BY id");
+  const latest = new Map((await db.query('SELECT booking_ref, MAX(id) AS last_id FROM conexa_events WHERE booking_ref IS NOT NULL GROUP BY booking_ref')).map((r) => [r.booking_ref, Number(r.last_id)]));
+  const out = { total: rows.length, fixed: 0, still_failing: 0, superseded: 0 };
+  for (const r of rows) {
+    const id = Number(r.id);
+    if (r.booking_ref && latest.get(r.booking_ref) !== id) {
+      await db.run("UPDATE conexa_events SET status = 'ignored', message = ? WHERE id = ?", ['Substituído por um aviso mais recente da mesma reserva.', id]);
+      out.superseded += 1;
+      continue;
+    }
+    try {
+      if ((await retryEvent(id))?.status === 'ok') out.fixed += 1;
+      else out.still_failing += 1;
+    } catch (err) {
+      console.error('[conexa] falha ao reprocessar o aviso', id, err instanceof Error ? err.message : err);
+      out.still_failing += 1;
+    }
+  }
+  return out;
+}
+
+/** Reprocessa os avisos parados (ao relacionar uma sala). Devolve quantos foram aplicados. */
 export async function retryPlaceErrors() {
-  const rows = await db.query("SELECT id FROM conexa_events WHERE status = 'error' AND payload IS NOT NULL ORDER BY id");
-  let fixed = 0;
-  for (const r of rows) if ((await retryEvent(Number(r.id)))?.status === 'ok') fixed += 1;
-  return fixed;
+  return (await retryAllErrors()).fixed;
 }
 
 /* ---------------- conferência pela API ---------------- */
@@ -319,7 +404,10 @@ export async function syncIfDue() {
   if (!apiConfigured() || syncing) return null;
   const last = await db.get("SELECT created_at FROM conexa_events WHERE kind = 'sincronizacao' ORDER BY id DESC LIMIT 1");
   if (last) {
-    const ageMin = (Date.now() - new Date(`${last.created_at.replace(' ', 'T')}`).getTime()) / 60000;
+    // Os dois carimbos estão no horário de Brasília: compara os dois no mesmo "fuso" (Z). Usar Date.now() contra o carimbo
+    // erra em 3 h quando o servidor roda em UTC e fazia a conferência rodar a cada 10 minutos em vez de a cada hora.
+    const asMs = (stamp) => Date.parse(`${String(stamp).replace(' ', 'T')}Z`);
+    const ageMin = (asMs(nowStamp()) - asMs(last.created_at)) / 60000;
     if (ageMin < config.conexa.syncMinutes) return null;
   }
   try {

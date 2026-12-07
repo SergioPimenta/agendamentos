@@ -44,6 +44,7 @@ import { passwordField } from '../utils/password.js';
 import { MAX_GUEST_ROWS, importGuests, listGuests } from '../services/clientGuests.js';
 import { MAX_BOOKING_ROWS, importBookings } from '../services/bookingImport.js';
 import { MAX_CONTRACT_ROWS, contractSchema, contractsOf, createContract, getContract, importContracts, listContracts, presentContract, updateContract } from '../services/contracts.js';
+import { MAX_PDF_BYTES, apiConfigured as autentiqueConfigured, fileLinks, presentSignature, refreshSignature, sendContractForSignature, signaturesOf } from '../services/autentique.js';
 import { monthStatement, presentRoom } from './app.js';
 
 const router = express.Router();
@@ -588,11 +589,68 @@ router.put(
   }),
 );
 
+/* ---- assinatura eletrônica (Autentique) ---- */
+
+const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_PDF_BYTES, files: 1 } });
+const sendPdf = (req, res, next) => pdfUpload.single('file')(req, res, (err) => (err ? next(new HttpError(422, err.code === 'LIMIT_FILE_SIZE' ? 'O PDF passa de 20 MB.' : 'Não foi possível ler o arquivo.')) : next()));
+
+router.get(
+  '/contracts/:id/signatures',
+  asyncHandler(async (req, res) => {
+    res.json({
+      signatures: await signaturesOf(Number(req.params.id)),
+      configured: autentiqueConfigured(),
+      sandbox: config.autentique.sandbox,
+    });
+  }),
+);
+
+router.post(
+  '/contracts/:id/signatures',
+  sendPdf,
+  asyncHandler(async (req, res) => {
+    const d = parse(
+      z.object({
+        signer_name: z.string().trim().max(120).optional().default(''),
+        signer_email: z.string().trim().toLowerCase().max(160).optional().default(''),
+        message: z.string().trim().max(500).optional().default(''),
+      }),
+      req.body ?? {},
+    );
+    const signature = await sendContractForSignature({
+      contractId: Number(req.params.id), file: req.file, signerName: d.signer_name, signerEmail: d.signer_email, message: d.message, actorId: req.user.id,
+    });
+    res.status(201).json({ signature });
+  }),
+);
+
+router.post(
+  '/contracts/signatures/:sid/refresh',
+  asyncHandler(async (req, res) => {
+    const row = await db.get('SELECT * FROM contract_signatures WHERE id = ?', [Number(req.params.sid)]);
+    if (!row) throw new HttpError(404, 'Envio não encontrado.');
+    try {
+      await refreshSignature(row);
+    } catch (err) {
+      throw new HttpError(502, err instanceof Error ? err.message : 'Não foi possível consultar o Autentique.');
+    }
+    res.json({ signature: presentSignature(await db.get('SELECT * FROM contract_signatures WHERE id = ?', [row.id])) });
+  }),
+);
+
+router.get(
+  '/contracts/signatures/:sid/files',
+  asyncHandler(async (req, res) => {
+    res.json(await fileLinks(Number(req.params.sid)));
+  }),
+);
+
 router.delete(
   '/contracts/:id',
   asyncHandler(async (req, res) => {
     const r = await db.run('DELETE FROM contracts WHERE id = ?', [Number(req.params.id)]);
     if (!r.changes) throw new HttpError(404, 'Contrato não encontrado.');
+    await db.run('DELETE FROM contract_signatures WHERE contract_id = ?', [Number(req.params.id)]);
     res.json({ ok: true });
   }),
 );

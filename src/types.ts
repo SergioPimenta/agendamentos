@@ -296,6 +296,22 @@ export interface Contract {
   created_at: string;
 }
 
+/** Envio de um contrato para assinatura eletrônica (Autentique). */
+export interface ContractSignature {
+  id: number;
+  contract_id: number;
+  document_name: string;
+  signer_name: string;
+  signer_email: string;
+  sign_link: string | null;
+  status: 'pending' | 'viewed' | 'signed' | 'rejected';
+  sandbox: boolean;
+  viewed_at: string;
+  signed_at: string;
+  rejected_at: string;
+  created_at: string;
+}
+
 /** Convidado na seção Convidados dos clientes (importado do sistema anterior ou gravado a cada reserva). */
 export interface ClientGuest {
   id: number;

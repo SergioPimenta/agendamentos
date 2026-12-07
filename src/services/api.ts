@@ -63,6 +63,8 @@ export const api = {
     form.append('file', file);
     return request<T>('POST', path, { form });
   },
+  /** Envia um formulário com arquivo e campos de texto (multipart). */
+  postForm: <T>(path: string, form: FormData) => request<T>('POST', path, { form }),
   /** Baixa um arquivo protegido (CSV, .ics) usando o token da sessão. */
   async download(path: string, filename: string, query?: Query) {
     const res = await fetch(`${BASE_URL}${path}${qs(query)}`, { headers: authHeaders() });

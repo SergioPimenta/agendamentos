@@ -784,6 +784,43 @@ const migrations = [
       `CREATE INDEX idx_conexa_events_created ON conexa_events (created_at)`,
     ],
   },
+  {
+    // Assinatura eletrônica dos contratos (Autentique): um envio por linha + registro do que chegou pelo webhook.
+    id: '035_autentique',
+    statements: () => [
+      `CREATE TABLE IF NOT EXISTS contract_signatures (
+        id ${pk()},
+        contract_id INT NOT NULL,
+        document_id VARCHAR(80) NOT NULL UNIQUE,
+        document_name VARCHAR(160) NOT NULL DEFAULT '',
+        signer_name VARCHAR(120) NOT NULL DEFAULT '',
+        signer_email VARCHAR(160) NOT NULL DEFAULT '',
+        signer_public_id VARCHAR(60) NULL,
+        sign_link VARCHAR(300) NULL,
+        status VARCHAR(12) NOT NULL DEFAULT 'pending',
+        sandbox INT NOT NULL DEFAULT 0,
+        viewed_at VARCHAR(19) NULL,
+        signed_at VARCHAR(19) NULL,
+        rejected_at VARCHAR(19) NULL,
+        sent_by INT NULL,
+        created_at VARCHAR(19) NOT NULL,
+        updated_at VARCHAR(19) NOT NULL
+      )${tail()}`,
+      `CREATE INDEX idx_contract_signatures_contract ON contract_signatures (contract_id)`,
+      `CREATE TABLE IF NOT EXISTS autentique_events (
+        id ${pk()},
+        event_id VARCHAR(80) NULL,
+        kind VARCHAR(40) NOT NULL,
+        document_id VARCHAR(80) NULL,
+        status VARCHAR(10) NOT NULL,
+        message VARCHAR(400) NOT NULL DEFAULT '',
+        payload TEXT NULL,
+        created_at VARCHAR(19) NOT NULL
+      )${tail()}`,
+      `CREATE INDEX idx_autentique_events_created ON autentique_events (created_at)`,
+      `CREATE INDEX idx_autentique_events_event ON autentique_events (event_id)`,
+    ],
+  },
 ];
 
 /**

@@ -60,6 +60,21 @@ export const config = {
     webhookToken: process.env.CONEXA_WEBHOOK_TOKEN || '',
     minIntervalMs: Number(process.env.CONEXA_MIN_INTERVAL_MS ?? 1100), // limite oficial: 60 chamadas por minuto
     syncMinutes: Number(process.env.CONEXA_SYNC_MINUTES) || 60,
+    // Reserva de um cliente que ainda não existe aqui: cria o cadastro com o nome e o e-mail que a Conexa mandou.
+    // CONEXA_AUTO_CREATE_CLIENTS=false faz o aviso ficar parado até o cliente ser cadastrado à mão.
+    autoCreateClients: String(process.env.CONEXA_AUTO_CREATE_CLIENTS ?? 'true').toLowerCase() !== 'false',
+  },
+  // Autentique (assinatura eletrônica dos contratos). Tudo só no servidor.
+  autentique: {
+    token: process.env.AUTENTIQUE_TOKEN || '',
+    apiUrl: (process.env.AUTENTIQUE_API_URL || 'https://api.autentique.com.br/v2/graphql').replace(/\/$/, ''),
+    // Sandbox: não gasta crédito e o documento não tem validade. Fica LIGADO até AUTENTIQUE_SANDBOX=false.
+    sandbox: String(process.env.AUTENTIQUE_SANDBOX ?? 'true').toLowerCase() !== 'false',
+    // Segredo que vai na URL do webhook (qualquer texto longo e aleatório).
+    webhookToken: process.env.AUTENTIQUE_WEBHOOK_TOKEN || '',
+    // Opcional: segredo HMAC do webhook (cabeçalho X-Autentique-Signature), se o painel do Autentique fornecer um.
+    webhookSecret: process.env.AUTENTIQUE_WEBHOOK_SECRET || '',
+    minIntervalMs: Number(process.env.AUTENTIQUE_MIN_INTERVAL_MS ?? 1100), // limite oficial: 60 chamadas por minuto
   },
   // Segredo do Vercel Cron (header Authorization: Bearer ...) para a rotina de limpeza em /api/cron/sweep.
   cronSecret: process.env.CRON_SECRET || '',

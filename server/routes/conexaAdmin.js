@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { requireAdmin, requireModule, verifyToken } from '../middleware/auth.js';
-import { apiConfigured, conexaBaseUrl, isSyncing, retryEvent, retryPlaceErrors, syncFromApi, testConnection, webhookConfigured } from '../services/conexa.js';
+import { apiConfigured, conexaBaseUrl, isSyncing, retryAllErrors, retryEvent, retryPlaceErrors, syncFromApi, testConnection, webhookConfigured } from '../services/conexa.js';
 import { HttpError, asyncHandler, parse } from '../utils/http.js';
 
 const router = express.Router();
@@ -54,6 +54,14 @@ router.put(
     if (d.room_id != null && !(await db.get('SELECT id FROM rooms WHERE id = ?', [d.room_id]))) throw new HttpError(400, 'Sala inexistente.');
     await db.run('UPDATE conexa_places SET room_id = ? WHERE place_id = ?', [d.room_id, req.params.placeId]);
     res.json({ ok: true, reprocessed: d.room_id == null ? 0 : await retryPlaceErrors() });
+  }),
+);
+
+/** Reprocessa todos os avisos parados de uma vez (depois de cadastrar clientes ou relacionar salas). */
+router.post(
+  '/events/retry-all',
+  asyncHandler(async (_req, res) => {
+    res.json(await retryAllErrors());
   }),
 );
 
