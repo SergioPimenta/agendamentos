@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 import { eventColors } from '../../lib/clientColor';
 import { fromMin, nowLocal, toMin } from '../../lib/format';
@@ -84,12 +84,20 @@ export function TimeGrid({ columns, events, step, onEmptyClick }: Props) {
   const isOpenAt = (c: GridColumn, m: number) => !c.closed && c.open && c.close && m >= toMin(c.open) && m + step <= toMin(c.close);
 
   const nowMin = toMin(now.time);
-  const cols = `56px repeat(${columns.length}, minmax(${columns.length > 4 ? 148 : 170}px, 1fr))`;
+  // Celular: colunas com largura mínima e rolagem lateral (nove colunas espremidas ficariam ilegíveis).
+  // Tela média ou maior (md): as colunas dividem toda a largura disponível e a grade inteira aparece, sem rolagem lateral.
+  const n = columns.length;
+  const vars = {
+    '--cols-scroll': `56px repeat(${n}, minmax(${n > 4 ? 148 : 170}px, 1fr))`,
+    '--cols-fit': `56px repeat(${n}, minmax(0, 1fr))`,
+    '--min-w': `${n > 4 ? 56 + n * 148 : 0}px`,
+  } as CSSProperties;
+  const colsClass = 'grid-cols-[var(--cols-scroll)] md:grid-cols-[var(--cols-fit)]';
 
   return (
-    <div ref={scroller} className="overflow-x-auto rounded-[22px] border border-ink/8 bg-cream">
-      <div className="min-w-max" style={{ minWidth: columns.length > 4 ? 56 + columns.length * 148 : undefined }}>
-        <div className="sticky top-0 z-20 grid border-b border-ink/8 bg-cream" style={{ gridTemplateColumns: cols }}>
+    <div ref={scroller} className="overflow-x-auto rounded-[22px] border border-ink/8 bg-cream md:overflow-x-hidden" style={vars}>
+      <div className="min-w-[var(--min-w)] md:min-w-0">
+        <div className={cn('sticky top-0 z-20 grid border-b border-ink/8 bg-cream', colsClass)}>
           <div />
           {columns.map((c) => (
             <div key={c.key} className={cn('border-l border-ink/6 px-3 py-3 text-center', c.today && 'bg-sage-dim')}>
@@ -99,7 +107,7 @@ export function TimeGrid({ columns, events, step, onEmptyClick }: Props) {
           ))}
         </div>
 
-        <div className="grid" style={{ gridTemplateColumns: cols }}>
+        <div className={cn('grid', colsClass)}>
           <div className="relative" style={{ height }}>
             {hours.map((h, i) => (
               <div key={h} className="absolute right-2 -translate-y-1/2 text-[11px] font-medium text-stone-light" style={{ top: i * PX_PER_HOUR, display: i === 0 ? 'none' : undefined }}>
