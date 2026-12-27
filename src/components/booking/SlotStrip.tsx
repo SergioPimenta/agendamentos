@@ -33,9 +33,13 @@ export function SlotStrip({ slots, step, onPick, selected }: Props) {
           ))}
         </div>
         <div className="flex gap-[3px]" role="group" aria-label="Horários do dia">
-          {slots.map((s) => {
+          {slots.map((s, i) => {
             const free = s.state === 'free';
-            const chosen = free && !!selected && s.time >= selected.start && s.time < selected.end;
+            const inWindow = (t?: Slot) => !!t && t.state === 'free' && !!selected && t.time >= selected.start && t.time < selected.end;
+            const chosen = inWindow(s);
+            // Os intervalos escolhidos formam uma barra contínua: só as pontas são arredondadas.
+            const joinedPrev = chosen && inWindow(slots[i - 1]);
+            const joinedNext = chosen && inWindow(slots[i + 1]);
             return (
               <button
                 key={s.time}
@@ -48,17 +52,24 @@ export function SlotStrip({ slots, step, onPick, selected }: Props) {
                   'h-11 min-w-6 flex-1 rounded-[9px] text-[9px] font-semibold tracking-tighter transition-all duration-200',
                   free && !chosen && 'border border-sage/30 bg-sage/15 text-transparent hover:-translate-y-0.5 hover:bg-sage-700 hover:text-cream hover:shadow-[0_10px_18px_-10px_rgba(44,54,39,0.6)] focus-visible:bg-sage-700 focus-visible:text-cream',
                   chosen && 'border border-sage-700 bg-sage-700 text-cream shadow-[0_10px_18px_-10px_rgba(44,54,39,0.6)]',
+                  joinedPrev && 'rounded-l-none border-l-0 -ml-[3px]',
+                  joinedNext && 'rounded-r-none border-r-0',
                   s.state === 'booked' && !s.mine && 'bg-hatch bg-mist-light',
                   s.mine && 'bg-sage-700 text-cream',
                   s.state === 'blocked' && 'bg-hatch bg-clay-dim',
                   s.state === 'past' && 'bg-sand-deep/70',
                 )}
               >
-                {(free || s.mine) && s.time.slice(0, 5)}
+                {chosen ? (joinedPrev ? '' : s.time.slice(0, 5)) : (free || s.mine) && s.time.slice(0, 5)}
               </button>
             );
           })}
         </div>
+        {selected && (
+          <p className="mt-2 text-[12.5px] font-semibold text-sage-800">
+            Selecionado: {selected.start} às {selected.end}
+          </p>
+        )}
       </div>
     </div>
   );
