@@ -55,7 +55,7 @@ export function buildDaySlots({ room, date, hours, bookings, blocks, rules, now,
   const step = rules.slot_step_minutes;
   const open = toMin(hours.open_time);
   const close = toMin(hours.close_time);
-  const buffer = Number(room.buffer_minutes) || 0;
+  const buffer = isAdmin ? 0 : Number(room.buffer_minutes) || 0; // a recepção pode emendar reservas
   const earliest = isAdmin ? now.at : addMinutesAt(now.at, rules.min_notice_minutes);
   const roomBookings = bookings.filter((b) => Number(b.room_id) === Number(room.id) && b.date === date);
   const roomBlocks = blocks.filter((b) => b.room_id == null || Number(b.room_id) === Number(room.id));
@@ -69,7 +69,9 @@ export function buildDaySlots({ room, date, hours, bookings, blocks, rules, now,
 
     if (roomBlocks.some((b) => b.start_at < end && b.end_at > start)) state = 'blocked';
     else {
-      const hit = roomBookings.find((b) => b.start_at < addMinutesAt(end, buffer) && b.end_at > addMinutesAt(start, -buffer));
+      // A reserva que ocupa o horário de fato tem prioridade sobre a que só o deixa no intervalo de preparo.
+      const hit = roomBookings.find((b) => b.start_at < end && b.end_at > start)
+        ?? roomBookings.find((b) => b.start_at < addMinutesAt(end, buffer) && b.end_at > addMinutesAt(start, -buffer));
       if (hit) {
         state = 'booked';
         mine = userId != null && Number(hit.user_id) === Number(userId);

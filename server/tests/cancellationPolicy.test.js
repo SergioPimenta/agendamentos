@@ -210,3 +210,21 @@ describe('política de cancelamento', () => {
     assert.equal(fourth.package_minutes, 60);
   });
 });
+
+describe('intervalo entre reservas', () => {
+  it('o cliente não reserva colado em outra reserva da sala; a recepção pode', async () => {
+    const r = rooms[0];
+    assert.equal(r.buffer_minutes, 60);
+    let d = weekday(30);
+    const mk = (token, start, end) => call('POST', '/bookings', { token, body: { room_id: r.id, date: d, start_time: start, end_time: end, attendees: 1 } });
+    assert.equal((await mk(client, '10:00', '11:00')).status, 201);
+    assert.equal((await mk(client, '11:00', '12:00')).status, 409); // colado depois
+    assert.equal((await mk(client, '11:30', '12:30')).status, 409); // dentro do intervalo
+    assert.equal((await mk(client, '08:30', '09:30')).status, 409); // colado antes
+    assert.equal((await mk(client, '12:00', '13:00')).status, 201); // 1h de folga
+    assert.equal((await mk(admin, '09:30', '10:30')).status, 409); // sobreposição real continua barrada
+    assert.equal((await mk(admin, '11:00', '12:00')).status, 201); // recepção emenda
+    const grid = (await call('GET', `/availability/day?date=${d}&room_id=${r.id}`, { token: client })).body.rooms[0].slots;
+    assert.equal(grid.find((x) => x.time === '11:00').state, 'booked');
+  });
+});

@@ -55,7 +55,7 @@ const migrations = [
         amenities TEXT NULL,
         min_minutes INT NOT NULL DEFAULT 60,
         max_minutes INT NOT NULL DEFAULT 480,
-        buffer_minutes INT NOT NULL DEFAULT 0,
+        buffer_minutes INT NOT NULL DEFAULT 60,
         active INT NOT NULL DEFAULT 1,
         sort_order INT NOT NULL DEFAULT 0,
         created_at VARCHAR(19) NOT NULL
@@ -456,7 +456,7 @@ const migrations = [
           order += 1;
           await tx.run(
             `INSERT INTO rooms (name, slug, tagline, description, capacity, price_cents, image, amenities, min_minutes, max_minutes, buffer_minutes, active, sort_order, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, '', ?, 60, 480, 0, 1, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, '', ?, 60, 480, 60, 1, ?, ?)`,
             [r.name, r.slug, 'Lorem ipsum dolor sit amet', lorem, r.capacity, r.price_cents, JSON.stringify(['Lorem ipsum', 'Dolor sit amet', 'Consectetur adipiscing']), order, nowStamp()],
           );
         }
@@ -840,6 +840,11 @@ const migrations = [
       `UPDATE settings SET v = '24' WHERE k = 'cancel_min_hours' AND v = '2'`,
       `UPDATE settings SET v = '30' WHERE k = 'bank_credit_days' AND v = '90'`,
     ],
+  },
+  {
+    // Intervalo de 1h entre reservas na mesma sala (arrumação e ar-condicionado). Só salas ainda sem intervalo; a recepção ajusta por sala.
+    id: '038_room_buffer_60',
+    statements: () => [`UPDATE rooms SET buffer_minutes = 60 WHERE buffer_minutes = 0`],
   },
 ];
 

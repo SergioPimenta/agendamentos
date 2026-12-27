@@ -188,7 +188,7 @@ export async function createBookings({ actor, input }) {
   // Pagamento no ato: só o cliente, em reserva única, quando a cobrança online está ligada e há valor a cobrar.
   const mayHold = !isAdmin && dates.length === 1 && rules.pay_on_booking && onlinePaymentsReady(rules);
   let held = false;
-  const buffer = Number(room.buffer_minutes) || 0;
+  const buffer = isAdmin ? 0 : Number(room.buffer_minutes) || 0; // intervalo de preparo: só a recepção pode ignorar
 
   const createdIds = await db.transaction(async (tx) => {
     await tx.get(tx.forUpdate('SELECT id FROM rooms WHERE id = ?'), [room.id]);
@@ -297,7 +297,7 @@ export async function updateBooking({ actor, id, input }) {
     await tx.get(tx.forUpdate('SELECT id FROM rooms WHERE id = ?'), [room.id]);
     await assertFree(tx, {
       roomId: room.id, startAt: `${date} ${start}`, endAt: `${date} ${end}`,
-      buffer: Number(room.buffer_minutes) || 0, excludeId: id,
+      buffer: isAdmin ? 0 : Number(room.buffer_minutes) || 0, excludeId: id,
     });
     const pricing = await computePricing(tx, { user, room, date, minutes, excludeId: id });
     const payment =

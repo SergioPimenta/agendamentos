@@ -18,7 +18,7 @@ interface FormState {
 
 const blank: FormState = {
   name: '', tagline: '', description: '', capacity: 2, price: '40,00', image: '', amenities: ['Wi-Fi 500 Mbps', 'Ar-condicionado'],
-  min_minutes: 60, max_minutes: 480, buffer_minutes: 0, active: true, sort_order: 0,
+  min_minutes: 60, max_minutes: 480, buffer_minutes: 60, active: true, sort_order: 0,
 };
 
 const toForm = (r: Room): FormState => ({
