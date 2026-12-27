@@ -60,7 +60,7 @@ export function SlotStrip({ slots, step, onPick, selected }: Props) {
                   s.state === 'past' && 'bg-sand-deep/70',
                 )}
               >
-                {chosen ? (joinedPrev ? '' : s.time.slice(0, 5)) : (free || s.mine) && s.time.slice(0, 5)}
+                {!chosen && (free || s.mine) && s.time.slice(0, 5)}
               </button>
             );
           })}
