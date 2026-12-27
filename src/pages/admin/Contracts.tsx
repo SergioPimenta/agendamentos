@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Download, FileText, Pencil, PenLine, Plus, RefreshCw, Send, Trash2, Upload } from 'lucide-react';
+import { Copy, Download, FileText, Pencil, PenLine, Plus, RefreshCw, Send, Trash2, Upload } from 'lucide-react';
 import { contractBadge } from '../../components/contracts/ContractBadge';
 import { Button } from '../../components/ui/Button';
 import { Badge, EmptyState, ErrorState, Skeleton, useConfirm, useToast } from '../../components/ui/Feedback';
@@ -275,6 +275,11 @@ function SignaturePanel({ contractId, onSigned }: { contractId: number; onSigned
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" variant="secondary" icon={<RefreshCw size={14} />} loading={busy === s.id} onClick={() => refresh(s)}>Atualizar situação</Button>
                 <Button size="sm" variant="ghost" icon={<Download size={14} />} disabled={busy === s.id} onClick={() => open(s, s.status === 'signed' ? 'signed' : 'original')}>{s.status === 'signed' ? 'Baixar assinado' : 'Ver PDF enviado'}</Button>
+                {s.sign_link && s.status !== 'signed' && (
+                  <Button size="sm" variant="ghost" icon={<Copy size={14} />} onClick={async () => {
+                    try { await navigator.clipboard.writeText(s.sign_link!); toast.success('Link de assinatura copiado.'); } catch { toast.error('Não foi possível copiar.'); }
+                  }}>Copiar link de assinatura</Button>
+                )}
               </div>
             </li>
           ))}
