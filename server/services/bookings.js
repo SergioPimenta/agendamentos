@@ -9,6 +9,7 @@ import { bookingToIcs } from '../utils/ics.js';
 import { sendTemplated } from './emailTemplates.js';
 import { onlinePaymentsReady } from './settings.js';
 import { creditCancelledBooking, planPackageUse, revokeCancellationCredit, savePackageUse } from './packages.js';
+import { createFeeReceivable, feeCents, retentionPct } from './cancellationPolicy.js';
 import { sessionInfo } from './sessionState.js';
 import { addDays, addMinutesAt, minutesBetween, monthRange, nowLocal, nowStamp } from '../utils/time.js';
 import { getSettings } from './settings.js';
@@ -35,7 +36,7 @@ export function serializeBooking(row, { rules, now = nowLocal(), isAdmin = false
   const active = OCCUPYING.includes(row.status);
   const displayStatus = row.status === 'confirmed' && row.end_at < now.at ? 'completed' : row.status;
   const minutesToStart = minutesBetween(now.at, row.start_at);
-  const inWindow = minutesToStart >= (rules?.cancel_min_hours ?? 0) * 60;
+  const inWindow = minutesToStart >= 0; // depois do início só a recepção mexe; antes, o cliente pode (com retenção se for em cima da hora)
   const own = viewerId != null && Number(row.user_id) === Number(viewerId);
 
   const out = {
@@ -59,6 +60,8 @@ export function serializeBooking(row, { rules, now = nowLocal(), isAdmin = false
     created_at: row.created_at,
     cancelled_at: row.cancelled_at,
     cancel_reason: row.cancel_reason,
+    // Percentual que o cliente perde se cancelar ou alterar agora (0 = sem custo).
+    fee_pct: active && rules && !row.hold_until ? retentionPct(minutesToStart, rules) : 0,
     can_cancel: active && (isAdmin || (own && inWindow)),
     can_edit: active && (isAdmin || (own && inWindow)),
     awaiting_payment: Boolean(row.hold_until) && row.status === 'pending',
@@ -256,11 +259,8 @@ function assertCanManage(row, actor, rules, now, verb) {
   const isAdmin = actor.role === 'admin';
   if (!isAdmin && Number(row.user_id) !== Number(actor.id)) throw new HttpError(404, 'Reserva não encontrada.');
   if (!OCCUPYING.includes(row.status)) throw new HttpError(422, 'Esta reserva não está mais ativa.');
-  if (!isAdmin && minutesBetween(now.at, row.start_at) < rules.cancel_min_hours * 60) {
-    throw new HttpError(
-      403,
-      `${verb} só é possível até ${rules.cancel_min_hours}h antes do início. Entre em contato com a recepção.`,
-    );
+  if (!isAdmin && minutesBetween(now.at, row.start_at) < 0) {
+    throw new HttpError(403, `${verb} só é possível antes do início da reserva. Entre em contato com a recepção.`);
   }
 }
 
@@ -289,6 +289,10 @@ export async function updateBooking({ actor, id, input }) {
   const hoursList = await getBusinessHours();
   const minutes = validateWindow({ room, date, start, end, hours: hoursFor(hoursList, date), rules, now, isAdmin });
 
+  // Mudar dia, horário ou sala em cima da hora (menos de 24h do início original) tem retenção sobre o valor da reserva.
+  const moved = current.date !== date || current.start_time !== start || current.end_time !== end || Number(current.room_id) !== Number(room.id);
+  const feePct = !isAdmin && moved && !current.hold_until ? retentionPct(minutesBetween(now.at, current.start_at), rules) : 0;
+
   await db.transaction(async (tx) => {
     await tx.get(tx.forUpdate('SELECT id FROM rooms WHERE id = ?'), [room.id]);
     await assertFree(tx, {
@@ -314,13 +318,23 @@ export async function updateBooking({ actor, id, input }) {
   });
 
   const row = serializeBooking(await getBookingRow(id), { rules, now, isAdmin, viewerId: actor.id });
+  const alterationFee = feePct > 0 ? feeCents(current.price_cents, feePct) : 0;
+  if (alterationFee > 0) {
+    await createFeeReceivable({
+      userId: Number(current.user_id),
+      cents: alterationFee,
+      description: `Taxa de alteração ${current.code} (${feePct}% de ${formatBRL(Number(current.price_cents))})`,
+      ref: `fee:edit:${id}:${nowStamp()}`,
+    });
+  }
+  row.alteration_fee_pct = alterationFee > 0 ? feePct : 0;
+  row.alteration_fee_cents = alterationFee;
   await recordBookingGuests(id).catch(() => {});
   notifyChanged(row, user).catch(() => {});
 
   // Convidados: quem acabou de ser adicionado recebe o convite; quem já estava recebe o aviso se o encontro mudou.
   const added = nextGuests.filter((g) => !priorGuests.includes(g));
   const kept = nextGuests.filter((g) => priorGuests.includes(g));
-  const moved = current.date !== date || current.start_time !== start || current.end_time !== end || Number(current.room_id) !== Number(room.id);
   if (row.status === 'confirmed' && added.length) notifyGuestsInvite(id, { only: added }).catch(() => {});
   if (moved && kept.length && row.status === 'confirmed') notifyGuests('guest_changed', id, kept).catch(() => {});
   return row;
@@ -340,28 +354,43 @@ export async function cancelBooking({ actor, id, reason = '', scope = 'one' }) {
       [row.series_id, row.start_at, id],
     );
     for (const f of future) {
-      if (isAdmin || minutesBetween(now.at, f.start_at) >= rules.cancel_min_hours * 60) ids.push(Number(f.id));
+      if (isAdmin || minutesBetween(now.at, f.start_at) >= 0) ids.push(Number(f.id));
     }
   }
 
   const stamp = nowStamp();
   let credited = 0; // minutos pagos que voltaram para o banco de horas do cliente
+  let fees = 0; // taxa lançada a receber (reservas ainda não pagas)
+  let pctMain = 0;
   for (const bid of ids) {
     const before = bid === id ? row : await getBookingRow(bid);
+    // Cliente cancelando em cima da hora: parte do valor fica retida. A recepção cancela sem retenção.
+    const pct = isAdmin || before.hold_until ? 0 : retentionPct(minutesBetween(now.at, before.start_at), rules);
+    if (bid === id) pctMain = pct;
     await db.run(
       `UPDATE bookings SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?, cancel_reason = ?,
               payment_status = CASE WHEN payment_status = 'paid' THEN 'paid' ELSE 'none' END, updated_at = ?
         WHERE id = ?`,
       [stamp, actor.id, reason.slice(0, 250), stamp, bid],
     );
-    credited += await creditCancelledBooking(before, actor.id);
+    credited += await creditCancelledBooking(before, actor.id, db, { retentionPct: pct });
+    if (pct > 0 && before.payment_status === 'pending' && Number(before.price_cents) > 0) {
+      const cents = feeCents(before.price_cents, pct);
+      const made = await createFeeReceivable({
+        userId: Number(before.user_id),
+        cents,
+        description: `Taxa de cancelamento ${before.code} (${pct}% de ${formatBRL(Number(before.price_cents))})`,
+        ref: `fee:cancel:${bid}`,
+      });
+      if (made) fees += cents;
+    }
     await db.run('UPDATE client_guests SET linked = 0 WHERE booking_id = ?', [bid]);
   }
 
   const fresh = await getBookingRow(id);
   notifyCancelled(fresh, isAdmin && Number(fresh.user_id) !== Number(actor.id)).catch(() => {});
   if (row.status === 'confirmed') notifyGuests('guest_cancelled', id).catch(() => {}); // só quem chegou a ser convidado
-  return { cancelled: ids.length, credited_minutes: credited, booking: serializeBooking(fresh, { rules, now, isAdmin, viewerId: actor.id }) };
+  return { cancelled: ids.length, credited_minutes: credited, retention_pct: pctMain, fee_cents: fees, booking: serializeBooking(fresh, { rules, now, isAdmin, viewerId: actor.id }) };
 }
 
 /** Ações exclusivas da administração: confirmar, marcar falta, reativar. */

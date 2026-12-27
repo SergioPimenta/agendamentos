@@ -3,7 +3,7 @@ import { db } from '../db/index.js';
 
 let cache = null;
 
-const NUMBERS = ['slot_step_minutes', 'min_notice_minutes', 'max_advance_days', 'cancel_min_hours', 'max_upcoming_bookings', 'max_recurrence_weeks', 'invoice_due_day', 'online_expires_minutes', 'booking_hold_minutes', 'checkin_window_minutes', 'overtime_grace_minutes', 'auto_close_minutes', 'bank_credit_days'];
+const NUMBERS = ['slot_step_minutes', 'min_notice_minutes', 'max_advance_days', 'cancel_min_hours', 'max_upcoming_bookings', 'max_recurrence_weeks', 'invoice_due_day', 'online_expires_minutes', 'booking_hold_minutes', 'checkin_window_minutes', 'overtime_grace_minutes', 'auto_close_minutes', 'bank_credit_days', 'cancel_mid_hours', 'cancel_mid_fee_pct', 'cancel_low_fee_pct', 'credit_max_reschedules'];
 const BOOLS = ['require_approval', 'allow_signup', 'overtime_charge', 'online_enabled', 'pay_on_booking'];
 
 /** Pagamento online está ligado no painel E a chave do Asaas existe no servidor. */
@@ -42,6 +42,11 @@ export const publicSettings = (s) => ({
   min_notice_minutes: s.min_notice_minutes,
   max_advance_days: s.max_advance_days,
   cancel_min_hours: s.cancel_min_hours,
+  cancel_mid_hours: s.cancel_mid_hours,
+  cancel_mid_fee_pct: s.cancel_mid_fee_pct,
+  cancel_low_fee_pct: s.cancel_low_fee_pct,
+  bank_credit_days: s.bank_credit_days,
+  credit_max_reschedules: s.credit_max_reschedules,
   max_recurrence_weeks: s.max_recurrence_weeks,
   require_approval: s.require_approval,
   allow_signup: s.allow_signup,

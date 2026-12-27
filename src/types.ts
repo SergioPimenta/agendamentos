@@ -127,6 +127,11 @@ export interface Booking {
   created_at: string;
   cancelled_at: string | null;
   cancel_reason: string | null;
+  /** Percentual do valor retido se o cliente cancelar ou alterar agora (0 = sem custo). */
+  fee_pct?: number;
+  /** Só na resposta de uma alteração: taxa lançada por mudar dia/horário/sala em cima da hora. */
+  alteration_fee_pct?: number;
+  alteration_fee_cents?: number;
   can_cancel: boolean;
   can_edit: boolean;
   awaiting_payment: boolean;
@@ -194,12 +199,19 @@ export interface PublicSettings {
   slot_step_minutes: number;
   min_notice_minutes: number;
   max_advance_days: number;
+  /** Cancelar/alterar sem custo até essas horas antes; depois, retenção (faixas abaixo). */
   cancel_min_hours: number;
+  cancel_mid_hours: number;
+  cancel_mid_fee_pct: number;
+  cancel_low_fee_pct: number;
+  credit_max_reschedules: number;
   max_recurrence_weeks: number;
   require_approval: boolean;
   allow_signup: boolean;
   notice_message: string;
   usage_policy: string;
+  /** Validade (dias, a partir da data da reserva) das horas devolvidas por reservas canceladas; 0 = sem validade. */
+  bank_credit_days: number;
   checkin_window_minutes: number;
   overtime_grace_minutes: number;
   overtime_charge: boolean;
@@ -209,8 +221,6 @@ export interface PublicSettings {
 
 export interface AdminSettings extends PublicSettings {
   max_upcoming_bookings: number;
-  /** Validade (dias) das horas devolvidas ao banco de horas por reservas canceladas; 0 = sem validade. */
-  bank_credit_days: number;
   auto_close_minutes: number;
   invoice_due_day: number;
   pay_on_booking: boolean;

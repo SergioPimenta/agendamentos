@@ -4,6 +4,7 @@ import { AlertCircle, CalendarX2, ChevronDown, Info, MoonStar, Sparkles } from '
 import { useAuth } from '../../contexts/AuthContext';
 import { useApi, useDebounced } from '../../hooks/useApi';
 import { cn } from '../../lib/cn';
+import { cancellationSummary } from '../../lib/cancellationPolicy';
 import { addDays, addMonths, fmtDateLong, fmtDuration, fmtMoney, fromMin, toMin, todayStr, weekdayOf } from '../../lib/format';
 import { api, ApiError } from '../../services/api';
 import type { Booking, BusinessHours, DayAvailability, Guest, MonthDay, PaymentConfig, PublicSettings, Room } from '../../types';
@@ -379,7 +380,7 @@ export function RoomBookingPanel({
         {settings.require_approval && (
           <p className="flex items-start gap-2 rounded-xl bg-amber-dim px-3 py-2.5 text-[12px] leading-snug text-amber"><Info size={14} className="mt-px shrink-0" />A reserva fica aguardando aprovação da recepção.</p>
         )}
-        <p className="-mt-1 text-center text-[11.5px] leading-snug text-stone-light">Cancelamento gratuito até {settings.cancel_min_hours}h antes do início.</p>
+        <p className="-mt-1 text-center text-[11.5px] leading-snug text-stone-light">{cancellationSummary(settings)}</p>
         {!user && quote && <p className="-mt-3 text-center text-[11.5px] leading-snug text-stone-light">Valor base. Clientes com plano têm desconto: entre para ver o seu.</p>}
       </div>
     </Card>

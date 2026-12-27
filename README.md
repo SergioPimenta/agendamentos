@@ -98,7 +98,7 @@ O endereço do webhook leva um segredo e o servidor precisa ser acessível pela 
 - Conflitos são checados **dentro de uma transação** com trava por sala — duas pessoas não conseguem reservar o mesmo horário.
 - Horas do plano são consumidas por mês, na ordem das reservas; cancelar devolve as horas. O excedente é cobrado pelo
   valor/hora da sala com o desconto do plano. A cobrança em si (Pix/boleto) acontece fora do sistema: o admin registra o pagamento.
-- Cliente só altera/cancela até `cancel_min_hours` antes do início; a administração pode sempre.
+- Cancelar/alterar (cliente): sem custo até `cancel_min_hours` (24h); entre `cancel_mid_hours` (12h) e esse prazo retém `cancel_mid_fee_pct` (30%); abaixo, `cancel_low_fee_pct` (60%). Reserva paga vira crédito (já descontada a retenção) válido `bank_credit_days` (30) dias a partir da data da reserva, usável em até `credit_max_reschedules` (2) reservas; reserva não paga e alteração geram taxa a receber. A administração cancela sem retenção.
 
 ## Estrutura
 

@@ -832,6 +832,15 @@ const migrations = [
       `DELETE FROM settings WHERE k = 'pagarme_max_installments'`,
     ],
   },
+  {
+    // Política de cancelamento: sem custo até 24h antes, retenção de 30% (12h a 24h) e 60% (menos de 12h); crédito vale 30 dias a partir da data da reserva.
+    // Só troca o que ainda está no valor padrão antigo, para não desfazer ajuste feito pela administração.
+    id: '037_cancellation_policy',
+    statements: () => [
+      `UPDATE settings SET v = '24' WHERE k = 'cancel_min_hours' AND v = '2'`,
+      `UPDATE settings SET v = '30' WHERE k = 'bank_credit_days' AND v = '90'`,
+    ],
+  },
 ];
 
 /**
@@ -871,7 +880,12 @@ const DEFAULT_SETTINGS = {
   slot_step_minutes: '30',
   min_notice_minutes: '60',
   max_advance_days: '60',
-  cancel_min_hours: '2',
+  // Cancelar/alterar: sem custo até cancel_min_hours antes; entre cancel_mid_hours e esse prazo retém cancel_mid_fee_pct%; abaixo disso, cancel_low_fee_pct%.
+  cancel_min_hours: '24',
+  cancel_mid_hours: '12',
+  cancel_mid_fee_pct: '30',
+  cancel_low_fee_pct: '60',
+  credit_max_reschedules: '2',
   max_upcoming_bookings: '20',
   max_recurrence_weeks: '12',
   require_approval: 'false',
@@ -887,7 +901,7 @@ const DEFAULT_SETTINGS = {
   overtime_grace_minutes: '10',
   overtime_charge: 'true',
   auto_close_minutes: '180',
-  bank_credit_days: '90',
+  bank_credit_days: '30',
   usage_policy:
     'Aplicam-se orientações relacionadas ao uso do espaço, de acordo com as atividades que serão realizadas, sendo puramente legais sob a ótica comercial, jurídica, ética e moral.' +
     '\nRespeite o horário reservado, para que a próxima pessoa encontre a sala livre no horário combinado.',

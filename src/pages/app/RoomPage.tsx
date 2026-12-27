@@ -10,6 +10,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useApi } from '../../hooks/useApi';
 import { useBookingMeta } from '../../hooks/useBookingMeta';
 import { cn } from '../../lib/cn';
+import { cancellationSummary, creditSummary } from '../../lib/cancellationPolicy';
 import { WEEKDAYS, fmtDuration, fmtMoney } from '../../lib/format';
 import { api } from '../../services/api';
 import type { BusinessHours, Plan, Room } from '../../types';
@@ -93,7 +94,7 @@ function PriceTable({ room, myPlanId }: { room: Room; myPlanId?: number }) {
   );
 }
 
-function Policy({ text, cancelHours }: { text: string; cancelHours: number }) {
+function Policy({ text, summary }: { text: string; summary: string[] }) {
   const [expanded, setExpanded] = useState(false);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const long = text.length > POLICY_PREVIEW_CHARS || lines.length > 3;
@@ -102,7 +103,7 @@ function Policy({ text, cancelHours }: { text: string; cancelHours: number }) {
     <div className="text-[13.5px] leading-relaxed text-stone">
       <ul className={cn('flex list-disc flex-col gap-2 pl-5', long && !expanded && 'max-h-[7.5rem] overflow-hidden')}>
         {lines.map((l, i) => <li key={i}>{l}</li>)}
-        <li>Alterações e cancelamentos pelo sistema até {cancelHours}h antes do início da reserva.</li>
+        {summary.map((l) => <li key={l}>{l}</li>)}
       </ul>
       {long && (
         <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-2 cursor-pointer text-[13px] font-semibold text-ink underline underline-offset-2">
@@ -183,7 +184,7 @@ export default function RoomPage() {
           <div className="mt-8">
             <Section title="Horário de funcionamento"><HoursList hours={meta.hours} /></Section>
             <Section title="Tabela completa de valores"><PriceTable room={room} myPlanId={user?.plan?.id} /></Section>
-            <Section title="Políticas de uso" defaultOpen><Policy text={s.usage_policy} cancelHours={s.cancel_min_hours} /></Section>
+            <Section title="Políticas de uso" defaultOpen><Policy text={s.usage_policy} summary={[cancellationSummary(s), creditSummary(s)]} /></Section>
             <div className="border-t border-ink/8" />
           </div>
         </div>

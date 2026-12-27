@@ -4,6 +4,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useDebounced } from '../../hooks/useApi';
 import { cn } from '../../lib/cn';
 import { addDays, fmtDateLong, fmtDuration, fmtMoney, fromMin, toMin, todayStr, weekdayOf } from '../../lib/format';
+import { cancellationSummary } from '../../lib/cancellationPolicy';
 import { api, ApiError } from '../../services/api';
 import type { Booking, BusinessHours, Client, Guest, PaymentConfig, PublicSettings, Room } from '../../types';
 import { Button } from '../ui/Button';
@@ -185,8 +186,9 @@ export function BookingFormModal({ open, onClose, rooms, hours, settings, admin,
         ...(admin && form.user_id ? { user_id: form.user_id } : {}),
       };
       if (editing && booking) {
-        await api.put(`/bookings/${booking.id}`, base);
-        toast.success('Reserva atualizada.');
+        const r = await api.put<{ booking: Booking }>(`/bookings/${booking.id}`, base);
+        const fee = r.booking?.alteration_fee_cents ?? 0;
+        toast.success(fee > 0 ? `Reserva atualizada. Foi lançada a taxa de alteração de ${fmtMoney(fee)} (${r.booking.alteration_fee_pct}%).` : 'Reserva atualizada.');
         onSaved({ created: 0, skipped: 0 });
       } else {
         const res = await api.post<{ bookings: Booking[]; skipped: { date: string }[]; payment_required?: boolean }>('/bookings', {
@@ -369,7 +371,7 @@ export function BookingFormModal({ open, onClose, rooms, hours, settings, admin,
             <p className="flex items-start gap-2 rounded-xl bg-amber-dim px-3 py-2.5 text-[12px] leading-snug text-amber"><Info size={14} className="mt-px shrink-0" />A reserva fica aguardando aprovação da recepção.</p>
           )}
           {!admin && (
-            <p className="text-[11.5px] leading-snug text-stone-light">Cancelamento gratuito até {settings.cancel_min_hours}h antes do início.</p>
+            <p className="text-[11.5px] leading-snug text-stone-light">{cancellationSummary(settings)}</p>
           )}
         </aside>
       </form>

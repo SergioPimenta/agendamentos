@@ -198,7 +198,12 @@ export function BookingDetail({ booking: b, admin, onClose, onEdit, onChanged }:
         )}
         {!admin && !b.can_cancel && active && (
           <p className="mt-4 rounded-xl bg-sand px-4 py-3 text-[12.5px] leading-relaxed text-stone">
-            O prazo para alterar ou cancelar online já passou. Fale com a recepção se precisar de ajuda.
+            A reserva já começou: para alterar ou cancelar, fale com a recepção.
+          </p>
+        )}
+        {!admin && b.can_cancel && active && (b.fee_pct ?? 0) > 0 && (
+          <p className="mt-4 rounded-xl bg-amber-dim px-4 py-3 text-[12.5px] leading-relaxed text-amber">
+            Faltando pouco para o início, alterar ou cancelar agora tem retenção de {b.fee_pct}% do valor{b.price_cents > 0 ? ` (${fmtMoney(Math.round(b.price_cents * (b.fee_pct ?? 0) / 100))})` : ''}.
           </p>
         )}
       </Modal>
@@ -214,10 +219,12 @@ export function BookingDetail({ booking: b, admin, onClose, onEdit, onChanged }:
           <>
             <Button variant="secondary" onClick={() => setCancelling(false)} disabled={busy}>Voltar</Button>
             <Button variant="danger" loading={busy} onClick={() => run(
-              () => api.post<{ credited_minutes?: number }>(`/bookings/${b.id}/cancel`, { reason, scope: series ? 'series' : 'one' }),
+              () => api.post<{ credited_minutes?: number; fee_cents?: number }>(`/bookings/${b.id}/cancel`, { reason, scope: series ? 'series' : 'one' }),
               (r) => {
                 const credited = (r as { credited_minutes?: number }).credited_minutes ?? 0;
                 const base = series ? 'Reservas canceladas.' : 'Reserva cancelada.';
+                const fee = (r as { fee_cents?: number }).fee_cents ?? 0;
+                if (fee > 0) return `${base} Foi lançada a taxa de ${fmtMoney(fee)}.`;
                 return credited > 0 ? `${base} ${fmtDuration(credited)} voltaram para o banco de horas.` : base;
               },
             )}>Cancelar reserva</Button>
@@ -227,7 +234,13 @@ export function BookingDetail({ booking: b, admin, onClose, onEdit, onChanged }:
         <div className="flex flex-col gap-4">
           {b.payment_status === 'paid' && b.price_cents > 0 && (
             <p className="rounded-xl bg-sage-dim px-4 py-3 text-[13px] leading-relaxed text-sage-800">
-              Esta reserva já foi paga: as horas pagas voltam para o {admin ? 'banco de horas do cliente' : 'seu banco de horas'}, para usar em qualquer sala depois.
+              Esta reserva já foi paga: as horas pagas voltam para o {admin ? 'banco de horas do cliente' : 'seu banco de horas'}, para usar em qualquer sala depois
+              {!admin && (b.fee_pct ?? 0) > 0 ? `, já descontada a retenção de ${b.fee_pct}%` : ''}.
+            </p>
+          )}
+          {!admin && (b.fee_pct ?? 0) > 0 && b.payment_status !== 'paid' && b.price_cents > 0 && (
+            <p className="rounded-xl bg-amber-dim px-4 py-3 text-[13px] leading-relaxed text-amber">
+              Cancelando agora, será cobrada uma taxa de {b.fee_pct}% do valor ({fmtMoney(Math.round(b.price_cents * (b.fee_pct ?? 0) / 100))}).
             </p>
           )}
           <Textarea label="Motivo (opcional)" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={250} rows={2} />

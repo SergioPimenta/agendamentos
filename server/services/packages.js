@@ -130,8 +130,23 @@ export async function planPackageUse(conn, { userId, date, minutes, excludeId = 
   const allocations = [];
   let left = minutes;
   if (left > 0) {
-    for (const lot of await packageLots(conn, userId, date, excludeId, roomId)) {
+    const maxUses = Number((await getSettings()).credit_max_reschedules ?? 0);
+    const lots = await packageLots(conn, userId, date, excludeId, roomId);
+    // Crédito de reserva cancelada só pode ser remanejado em até `credit_max_reschedules` reservas (0 = sem limite).
+    const uses = new Map();
+    const limited = maxUses > 0 ? lots.filter((l) => l.source === 'cancellation') : [];
+    if (limited.length) {
+      const rows = await conn.query(
+        `SELECT u.purchase_id, COUNT(DISTINCT u.booking_id) AS n FROM package_usage u JOIN bookings b ON b.id = u.booking_id
+          WHERE b.status IN (${COUNTING}) AND u.purchase_id IN (${limited.map(() => '?').join(',')})${excludeId ? ' AND b.id <> ?' : ''}
+          GROUP BY u.purchase_id`,
+        [...limited.map((l) => l.id), ...(excludeId ? [excludeId] : [])],
+      );
+      for (const r of rows) uses.set(Number(r.purchase_id), Number(r.n));
+    }
+    for (const lot of lots) {
       if (left <= 0) break;
+      if (lot.source === 'cancellation' && maxUses > 0 && (uses.get(Number(lot.id)) ?? 0) >= maxUses) continue;
       const take = Math.min(left, lot.remaining);
       allocations.push({ purchase_id: lot.id, minutes: take });
       left -= take;
@@ -331,9 +346,12 @@ export async function listPurchases(limit = 100) {
 /* ---------------- banco de horas: outras origens ---------------- */
 
 /** Cria um lote de horas já pago/válido (reserva cancelada ou ajuste da recepção). */
-async function creditLot(conn, { userId, minutes, source, name, note = '', bookingId = null, validityDays, createdBy = null }) {
+async function creditLot(conn, { userId, minutes, source, name, note = '', bookingId = null, validityDays, validityFrom = null, createdBy = null }) {
   const stamp = nowStamp();
-  const expires = validityDays > 0 ? addDays(nowLocal().date, validityDays) : null;
+  const today = nowLocal().date;
+  // `validityFrom`: a contagem começa em outra data (ex.: a data da reserva cancelada), nunca antes de hoje.
+  const start = validityFrom && validityFrom > today ? validityFrom : today;
+  const expires = validityDays > 0 ? addDays(start, validityDays) : null;
   const r = await conn.run(
     `INSERT INTO package_purchases (user_id, package_id, name, minutes_total, price_cents, validity_days, status, paid_at, expires_at, source, booking_id, note, created_by, created_at, updated_at)
      VALUES (?, NULL, ?, ?, 0, ?, 'paid', ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -346,9 +364,11 @@ async function creditLot(conn, { userId, minutes, source, name, note = '', booki
  * Reserva paga que foi cancelada: as horas pagas voltam como crédito no banco de horas do cliente, em vez de se perderem.
  * Só conta o que foi pago em dinheiro (as horas do plano e as de pacote já voltam sozinhas). Devolve os minutos creditados.
  */
-export async function creditCancelledBooking(row, actorId = null, conn = db) {
+export async function creditCancelledBooking(row, actorId = null, conn = db, { retentionPct = 0 } = {}) {
   if (row.payment_status !== 'paid' || Number(row.price_cents) <= 0) return 0;
-  const minutes = Number(row.total_minutes) - Number(row.included_minutes) - Number(row.package_minutes ?? 0);
+  const paidMinutes = Number(row.total_minutes) - Number(row.included_minutes) - Number(row.package_minutes ?? 0);
+  // Cancelou em cima da hora: parte das horas pagas fica retida (retenção sobre o valor).
+  const minutes = Math.floor((paidMinutes * (100 - Math.min(100, Math.max(0, retentionPct)))) / 100);
   if (minutes <= 0) return 0;
   if (await conn.get("SELECT id FROM package_purchases WHERE source = 'cancellation' AND booking_id = ? AND status = 'paid'", [row.id])) return 0;
 
@@ -358,9 +378,10 @@ export async function creditCancelledBooking(row, actorId = null, conn = db) {
     minutes,
     source: 'cancellation',
     name: `Reserva cancelada ${row.code}`,
-    note: `${row.room_name ?? 'Sala'} · ${String(row.date).split('-').reverse().join('/')} ${row.start_time}`,
+    note: `${row.room_name ?? 'Sala'} · ${String(row.date).split('-').reverse().join('/')} ${row.start_time}${retentionPct > 0 ? ` · retenção de ${retentionPct}%` : ''}`,
     bookingId: Number(row.id),
     validityDays: Number(days),
+    validityFrom: String(row.date), // o crédito vale N dias a partir da data da reserva cancelada
     createdBy: actorId,
   });
   return minutes;

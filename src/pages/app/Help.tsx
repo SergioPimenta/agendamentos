@@ -3,6 +3,7 @@ import { ChevronDown, Mail, MapPin, MessageCircle, Phone } from 'lucide-react';
 import { Card, PageHeader } from '../../components/ui/Misc';
 import { useAuth } from '../../contexts/AuthContext';
 import { cn } from '../../lib/cn';
+import { cancellationSummary, creditSummary } from '../../lib/cancellationPolicy';
 
 export default function Help() {
   const { settings: s } = useAuth();
@@ -10,7 +11,7 @@ export default function Help() {
 
   const faqs = [
     { q: 'Como reservo uma sala?', a: 'Em “Reservar sala”, escolha o dia no calendário e clique em um horário livre. Ajuste o término, confirme e pronto — você recebe a confirmação por e-mail.' },
-    { q: 'Posso cancelar ou alterar uma reserva?', a: `Sim. Em “Minhas reservas” você pode alterar ou cancelar até ${s?.cancel_min_hours ?? 2}h antes do início. Depois disso, fale com a recepção.` },
+    { q: 'Posso cancelar ou alterar uma reserva?', a: s ? `Sim, em “Minhas reservas”, antes do início. ${cancellationSummary(s)} ${creditSummary(s)}` : 'Sim, em “Minhas reservas”, antes do início.' },
     { q: 'Como funcionam as horas do meu plano?', a: 'Cada plano inclui uma cota mensal de horas de sala. Elas são descontadas automaticamente nas suas reservas; o que passar da cota é cobrado pelo valor da sala (com o desconto do seu plano, se houver).' },
     { q: 'Posso reservar toda semana no mesmo horário?', a: 'Pode. Ao reservar, escolha “Repetição” e defina por quantas semanas. Se alguma data estiver ocupada, você escolhe se ela é ignorada.' },
     { q: 'Quanto tempo de antecedência preciso?', a: `As reservas exigem ${s && s.min_notice_minutes >= 60 ? `${Math.round(s.min_notice_minutes / 60)}h` : `${s?.min_notice_minutes ?? 60} minutos`} de antecedência e podem ser feitas com até ${s?.max_advance_days ?? 60} dias de antecedência.` },

@@ -75,7 +75,7 @@ describe('banco de horas', () => {
     assert.equal(lots[0].name, `Reserva cancelada ${b.code}`);
     assert.equal(lots[0].origin_booking.code, b.code);
     assert.equal(lots[0].origin_booking.room, room.name);
-    assert.equal(lots[0].expires_at, addDays(nowLocal().date, 90)); // validade padrão das horas devolvidas
+    assert.equal(lots[0].expires_at, addDays(b.date, 30)); // vale 30 dias a partir da data da reserva cancelada
   });
 
   it('reserva ainda não paga, ou já cancelada antes, não gera crédito', async () => {
@@ -150,14 +150,14 @@ describe('banco de horas', () => {
     client = reg.body.token;
     clientId = reg.body.user.id;
     const s = (await call('GET', '/admin/settings', { token: admin })).body.settings;
-    assert.equal(s.bank_credit_days, 90);
-    const put = await call('PUT', '/admin/settings', { token: admin, body: { ...s, bank_credit_days: 30 } });
+    assert.equal(s.bank_credit_days, 30);
+    const put = await call('PUT', '/admin/settings', { token: admin, body: { ...s, bank_credit_days: 60 } });
     assert.equal(put.status, 200);
     const b = await book('15:00', '16:00', weekday(13));
     await markPaid(b.id);
     await call('POST', `/bookings/${b.id}/cancel`, { token: client, body: {} });
     const lot = (await bank()).lots.find((l) => l.name === `Reserva cancelada ${b.code}`);
-    assert.equal(lot.expires_at, addDays(nowLocal().date, 30));
+    assert.equal(lot.expires_at, addDays(b.date, 60)); // contado a partir da data da reserva
     await call('POST', `/admin/hour-bank/lots/${lot.id}/revoke`, { token: admin }); // zera o banco para a próxima reserva ter valor
     await call('PUT', '/admin/settings', { token: admin, body: { ...s, bank_credit_days: 0 } });
     const b2 = await book('15:00', '16:00', weekday(14));

@@ -110,8 +110,14 @@ export default function AdminSettingsPage() {
                 </Select>
                 <Input label="Antecedência mínima (min)" type="number" min={0} value={s.min_notice_minutes} onChange={num('min_notice_minutes')} hint="Quanto antes do início o cliente precisa reservar." />
                 <Input label="Reservar com até (dias)" type="number" min={1} max={365} value={s.max_advance_days} onChange={num('max_advance_days')} />
-                <Input label="Cancelar até (horas antes)" type="number" min={0} max={168} value={s.cancel_min_hours} onChange={num('cancel_min_hours')} hint="Depois disso, só a recepção cancela." />
-                <Input label="Validade das horas devolvidas (dias)" type="number" min={0} max={3650} value={s.bank_credit_days} onChange={num('bank_credit_days')} hint="Reserva paga e cancelada devolve as horas ao banco de horas do cliente. 0 = sem validade." />
+                <Input label="Sem custo até (horas antes)" type="number" min={0} max={168} value={s.cancel_min_hours} onChange={num('cancel_min_hours')} hint="Cancelar ou alterar com essa antecedência não tem custo." />
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <Input label="Faixa intermediária (h)" type="number" min={0} max={168} value={s.cancel_mid_hours} onChange={num('cancel_mid_hours')} hint="Abaixo disso vale a retenção maior." />
+                  <Input label="Retenção intermediária (%)" type="number" min={0} max={100} value={s.cancel_mid_fee_pct} onChange={num('cancel_mid_fee_pct')} hint="Entre a faixa e o prazo sem custo." />
+                  <Input label="Retenção final (%)" type="number" min={0} max={100} value={s.cancel_low_fee_pct} onChange={num('cancel_low_fee_pct')} hint="Abaixo da faixa intermediária." />
+                </div>
+                <Input label="Remanejamentos por crédito" type="number" min={0} max={20} value={s.credit_max_reschedules} onChange={num('credit_max_reschedules')} hint="Em quantas reservas o crédito de uma reserva cancelada pode ser usado. 0 = sem limite." />
+                <Input label="Validade do crédito (dias)" type="number" min={0} max={3650} value={s.bank_credit_days} onChange={num('bank_credit_days')} hint="Contada a partir da data da reserva cancelada. 0 = sem validade." />
                 <Input label="Limite de reservas futuras" type="number" min={0} value={s.max_upcoming_bookings} onChange={num('max_upcoming_bookings')} hint="Por cliente. 0 = sem limite." />
                 <Input label="Repetição semanal (máx.)" type="number" min={0} max={52} value={s.max_recurrence_weeks} onChange={num('max_recurrence_weeks')} hint="Semanas extras. 0 = desativa." />
               </div>

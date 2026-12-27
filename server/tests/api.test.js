@@ -151,19 +151,21 @@ describe('disponibilidade e reservas', () => {
     assert.equal(again.status, 201);
   });
 
-  it('bloqueia cancelamento dentro da janela mínima (cliente), mas admin pode', async () => {
+  it('cancelamento com antecedência é gratuito e a administração também cancela', async () => {
     const d = weekday(4);
     const mk = await call('POST', '/bookings', { token: client, body: { room_id: roomId, date: d, start_time: '17:00', end_time: '18:00', attendees: 1 } });
     assert.equal(mk.status, 201);
-    const s = (await call('GET', '/admin/settings', { token: admin })).body.settings;
-    await call('PUT', '/admin/settings', { token: admin, body: { ...s, cancel_min_hours: 168 } }); // 7 dias
-    const c = await call('POST', `/bookings/${mk.body.bookings[0].id}/cancel`, { token: client, body: {} });
-    assert.equal(c.status, 403);
+    assert.equal(mk.body.bookings[0].fee_pct, 0); // mais de 24h: sem retenção
     const e = await call('PUT', `/bookings/${mk.body.bookings[0].id}`, { token: client, body: { title: 'novo' } });
-    assert.equal(e.status, 403);
-    const a = await call('POST', `/bookings/${mk.body.bookings[0].id}/cancel`, { token: admin, body: {} });
+    assert.equal(e.status, 200);
+    const c = await call('POST', `/bookings/${mk.body.bookings[0].id}/cancel`, { token: client, body: {} });
+    assert.equal(c.status, 200);
+    assert.equal(c.body.retention_pct, 0);
+    assert.equal(c.body.fee_cents, 0);
+
+    const mk2 = await call('POST', '/bookings', { token: client, body: { room_id: roomId, date: d, start_time: '17:00', end_time: '18:00', attendees: 1 } });
+    const a = await call('POST', `/bookings/${mk2.body.bookings[0].id}/cancel`, { token: admin, body: {} });
     assert.equal(a.status, 200);
-    await call('PUT', '/admin/settings', { token: admin, body: { ...s, cancel_min_hours: 2 } });
   });
 });
 
