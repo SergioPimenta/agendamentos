@@ -280,7 +280,7 @@ export const TEMPLATES = [
     key: 'payment_received',
     group: 'Pagamentos',
     name: 'Pagamento online confirmado',
-    description: 'Enviado quando o Pagar.me confirma um pagamento feito pelo cliente (Pix, cartão ou boleto).',
+    description: 'Enviado quando o Asaas confirma um pagamento feito pelo cliente (Pix, cartão ou boleto).',
     recipient: 'Cliente',
     variables: [
       ...PERSON_VARS,

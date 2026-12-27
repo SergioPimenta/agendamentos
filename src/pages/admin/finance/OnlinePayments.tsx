@@ -29,7 +29,7 @@ export default function OnlinePayments() {
     setBusy(p.id);
     try {
       const r = await api.post<{ payment: OnlinePayment }>(`/admin/finance/payments/${p.id}/sync`);
-      toast[r.payment.status === 'paid' ? 'success' : 'info'](r.payment.status === 'paid' ? 'Pagamento confirmado.' : 'Ainda sem confirmação do Pagar.me.');
+      toast[r.payment.status === 'paid' ? 'success' : 'info'](r.payment.status === 'paid' ? 'Pagamento confirmado.' : 'Ainda sem confirmação do Asaas.');
       q.reload();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível atualizar.');
@@ -46,7 +46,7 @@ export default function OnlinePayments() {
     <>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <Segmented<Filter> value={status} onChange={setStatus} options={[{ value: 'all', label: 'Todos' }, { value: 'pending', label: 'Aguardando' }, { value: 'paid', label: 'Pagos' }, { value: 'review', label: 'Para revisar' }, { value: 'expired', label: 'Expirados' }]} />
-        <p className="max-w-[48ch] text-[12.5px] leading-relaxed text-stone">Cobranças geradas pelo Pagar.me. Quando o cliente paga, a baixa acontece sozinha; use "Atualizar" se uma confirmação demorar.</p>
+        <p className="max-w-[48ch] text-[12.5px] leading-relaxed text-stone">Cobranças geradas pelo Asaas. Quando o cliente paga, a baixa acontece sozinha; use "Atualizar" se uma confirmação demorar.</p>
       </div>
 
       {q.error && <ErrorState message={q.error} onRetry={q.refetch} />}

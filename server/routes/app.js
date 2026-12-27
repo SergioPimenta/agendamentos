@@ -26,7 +26,6 @@ import {
 } from '../services/bookings.js';
 import { checkIn, checkOut, checkoutPreview, findRoomSession, computeOvertime } from '../services/sessions.js';
 import { createCharge, getPaymentFor, payBookingDirect, presentPayment, syncPayment } from '../services/onlinePayments.js';
-import { config } from '../config.js';
 import { packagesForClient, purchasePackage } from '../services/packages.js';
 import { previewShift } from '../services/fixedShift.js';
 import { plansForClient, subscribeToPlan } from '../services/plans.js';
@@ -171,7 +170,7 @@ router.get(
 
 router.use(verifyToken);
 
-/* ---------------- pagamento online (Pagar.me) ---------------- */
+/* ---------------- pagamento online (Asaas) ---------------- */
 
 /** Gera (ou reaproveita) o link para o cliente pagar a própria fatura do mês ou uma reserva. */
 router.post(
@@ -182,10 +181,11 @@ router.post(
         scope: z.enum(['month', 'booking']),
         month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
         booking_id: z.coerce.number().int().positive().optional(),
+        document: z.string().trim().max(24).optional(), // o Asaas exige CPF/CNPJ: quem ainda não tem no cadastro informa aqui
       }).refine((v) => (v.scope === 'month' ? !!v.month : !!v.booking_id), 'Informe o mês ou a reserva.'),
       req.body,
     );
-    res.status(201).json({ payment: await createCharge({ actor: req.user, userId: req.user.id, scope: d.scope, month: d.month, bookingId: d.booking_id }) });
+    res.status(201).json({ payment: await createCharge({ actor: req.user, userId: req.user.id, scope: d.scope, month: d.month, bookingId: d.booking_id, document: d.document }) });
   }),
 );
 
@@ -194,13 +194,11 @@ router.get(
   '/payments/config',
   asyncHandler(async (_req, res) => {
     const rules = await getSettings();
-    const methods = String(rules.pagarme_methods || '').split(',').filter((m) => ['pix', 'credit_card'].includes(m));
+    const methods = String(rules.online_methods || '').split(',').filter((m) => ['pix', 'credit_card'].includes(m));
     const ready = onlinePaymentsReady(rules);
     res.json({
       pay_on_booking: ready && Boolean(rules.pay_on_booking),
-      methods: methods.filter((m) => m !== 'credit_card' || Boolean(config.pagarme.publicKey)), // cartão precisa da chave pública
-      public_key: config.pagarme.publicKey || null,
-      max_installments: rules.pagarme_max_installments,
+      methods, // Pix aparece no popup com QR code; cartão abre a fatura do Asaas
       hold_minutes: rules.booking_hold_minutes,
     });
   }),
@@ -213,7 +211,7 @@ router.get(
   }),
 );
 
-/** Chamada quando o cliente volta do Pagar.me: confirma o pagamento direto na fonte. */
+/** Chamada quando o cliente volta do Asaas: confirma o pagamento direto na fonte. */
 router.post(
   '/payments/:id/sync',
   asyncHandler(async (req, res) => {
@@ -228,23 +226,21 @@ router.post(
   }),
 );
 
-/** Paga a reserva que está segurada: Pix (devolve o QR code) ou cartão (token gerado no navegador). */
+/** Paga a reserva que está segurada com Pix (devolve o QR code). Cartão e boleto usam o link da fatura (POST /payments). */
 router.post(
   '/payments/booking',
   asyncHandler(async (req, res) => {
     const d = parse(
       z.object({
         booking_id: z.coerce.number().int().positive(),
-        method: z.enum(['pix', 'credit_card']),
+        method: z.enum(['pix']),
         document: z.string().trim().max(24),
         phone: z.string().trim().max(24),
-        card_token: z.string().trim().max(80).optional(),
-        installments: z.coerce.number().int().min(1).max(12).optional().default(1),
       }),
       req.body,
     );
     const payment = await payBookingDirect({
-      actor: req.user, bookingId: d.booking_id, method: d.method, cardToken: d.card_token, installments: d.installments, document: d.document, phone: d.phone,
+      actor: req.user, bookingId: d.booking_id, method: d.method, document: d.document, phone: d.phone,
     });
     const booking = serializeBooking(await getBookingRow(d.booking_id), { rules: await getSettings(), now: nowLocal(), viewerId: req.user.id });
     res.json({ payment, booking });

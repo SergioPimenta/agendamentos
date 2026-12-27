@@ -60,30 +60,36 @@ Faça backup do banco (`server/data/agendamento.db` no SQLite) e da pasta `serve
 - Configurações: horário de funcionamento por dia, intervalo da agenda, antecedência mínima/máxima, prazo de
   cancelamento, limite de reservas futuras, aprovação manual, cadastro aberto/fechado, aviso na tela de reservas
 
-## Pagamentos online (Pagar.me)
+## Pagamentos online (Asaas)
 
-O cliente paga a fatura (ou uma reserva) com Pix, cartão ou boleto numa página do Pagar.me (checkout hospedado — nenhum dado de
-cartão passa pelo nosso servidor). Quando o pagamento é confirmado, a baixa é automática e entra no Financeiro.
+O cliente paga a fatura (ou uma reserva) com Pix, cartão ou boleto na fatura hospedada do Asaas (nenhum dado de cartão passa pelo
+nosso servidor). Quando o pagamento é confirmado, a baixa é automática e entra no Financeiro.
 
-1. No painel do Pagar.me, copie a **chave secreta** (`sk_test_...` para testar, `sk_...` em produção).
-2. Em `server/.env`: `PAGARME_SECRET_KEY=...` e `PAGARME_WEBHOOK_TOKEN=` (texto longo e aleatório). Reinicie o servidor.
-3. Em **Configurações → Pagamentos online**: use "Testar conexão", copie o endereço do webhook e cadastre-o no painel do Pagar.me
-   (eventos `order.paid`, `order.payment_failed`, `order.canceled`, `charge.paid`, `charge.refunded`). Depois ligue "Aceitar pagamento online".
-4. Cliente: botão **Pagar** em Consumo e faturas. Administração: **Cobrar online** em Contas a receber (gera link para copiar/WhatsApp) e
+1. No Asaas, gere a **chave de API** (Integrações → Chaves de API). Para testar, crie antes uma conta no sandbox (https://sandbox.asaas.com),
+   que é separada da conta real e tem chave própria.
+2. Em `server/.env` (ou nas variáveis da hospedagem): `ASAAS_API_KEY=...` e `ASAAS_WEBHOOK_TOKEN=` (texto longo e aleatório, 32 a 255
+   caracteres, diferente da chave). Se a chave tiver `$`, coloque-a entre aspas simples no `.env`. Reinicie o servidor.
+3. No Asaas, em Integrações → Webhooks, cadastre `https://agenda.harmonizeoser.com.br/api/webhooks/asaas` com o **mesmo valor** de
+   `ASAAS_WEBHOOK_TOKEN` no campo "Token de autenticação" e marque os eventos de cobrança (`PAYMENT_CONFIRMED`, `PAYMENT_RECEIVED`,
+   `PAYMENT_OVERDUE`, `PAYMENT_DELETED`, `PAYMENT_REFUNDED`).
+4. Em **Configurações → Pagamentos online**: "Testar conexão" e depois ligue "Aceitar pagamento online".
+5. Cliente: botão **Pagar** em Consumo e faturas. Administração: **Cobrar online** em Contas a receber (gera link para copiar/WhatsApp) e
    acompanhamento em **Financeiro → Pagamentos online**.
 
-### Pagar a reserva na hora (Pix e cartão no popup)
+O Asaas exige **CPF ou CNPJ** do cliente para cobrar. Sem ele no cadastro, a cobrança é recusada com um aviso (no popup de reserva o
+cliente informa o CPF/CNPJ na hora).
+
+### Pagar a reserva na hora (Pix no popup, cartão pela fatura)
 
 Em **Configurações → Pagamentos online → "Cobrar no ato da reserva"**. Com isso ligado, ao reservar o cliente segue para uma etapa de
 pagamento no próprio popup (e no painel da página da sala): o horário fica **guardado por 15 minutos** (configurável), ele paga com
-**Pix** (QR code na tela) ou **cartão** e a reserva só é confirmada quando o pagamento cai. Se não pagar a tempo, ou desistir, o horário é liberado.
+**Pix** (QR code na tela) ou segue para a fatura do Asaas para pagar com **cartão**, e a reserva só é confirmada quando o pagamento cai.
+Se não pagar a tempo, ou desistir, o horário é liberado.
 
-- Para o cartão aparecer, defina também `PAGARME_PUBLIC_KEY` (chave pública `pk_...`) em `server/.env` e cadastre o endereço do site no painel
-  do Pagar.me (a tokenização do cartão é feita direto do navegador para o Pagar.me; os dados do cartão nunca passam pelo servidor).
 - Não passam por esse fluxo: reservas feitas pela recepção, reservas recorrentes (seguem na fatura mensal) e reservas sem valor a cobrar
   (por exemplo, horas incluídas no plano).
 
-Segurança: o conteúdo do webhook nunca é confiado — antes de dar baixa o sistema consulta o pedido direto na API do Pagar.me.
+Segurança: o conteúdo do webhook nunca é confiado — antes de dar baixa o sistema consulta o pagamento direto na API do Asaas.
 O endereço do webhook leva um segredo e o servidor precisa ser acessível pela internet (HTTPS) para receber as confirmações.
 
 ## Regras de negócio (resumo)
@@ -132,12 +138,12 @@ Funciona em planos com *Node.js Web Apps* (Business ou Cloud). Um único process
 5. **Variáveis de ambiente** (na mesma tela): `NODE_ENV=production`, `JWT_SECRET` (24+ caracteres), `APP_URL` (ex.: `https://agenda.harmonizeoser.com.br`),
    `TRUST_PROXY=1`, o banco escolhido (`DATABASE_URL` **ou** `DB_*`), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `CRON_SECRET`, `UPLOADS_DIR`
    (pasta fora do código para as fotos das salas, ex.: `/home/SEU_USUARIO/uploads-agendamentos`; crie-a antes), e-mail (`EMAIL_HOST=smtp.hostinger.com`,
-   `EMAIL_PORT=465`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM`, `NOTIFY_EMAIL`) e, para pagamentos, `PAGARME_SECRET_KEY`, `PAGARME_PUBLIC_KEY`, `PAGARME_WEBHOOK_TOKEN`.
+   `EMAIL_PORT=465`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM`, `NOTIFY_EMAIL`) e, para pagamentos, `ASAAS_API_KEY`, `ASAAS_WEBHOOK_TOKEN`.
 6. **Domínio:** ao criar o app, escolha o subdomínio criado no passo 1 como endereço do site.
 7. **Rotina automática (recomendado):** hPanel → *Avançado* → *Cron Jobs*, a cada 5 minutos:
    `curl -fsS -H "Authorization: Bearer SEU_CRON_SECRET" https://agenda.harmonizeoser.com.br/api/cron/sweep`
    (libera horários não pagos, encerra sessões esquecidas, envia e-mails de aniversário e mantém o app acordado).
-8. **Pagar.me:** atualize o webhook para `https://agenda.harmonizeoser.com.br/api/webhooks/pagarme/<PAGARME_WEBHOOK_TOKEN>` e cadastre o novo endereço do site para a tokenização do cartão.
+8. **Asaas:** cadastre o webhook `https://agenda.harmonizeoser.com.br/api/webhooks/asaas` com o mesmo valor de `ASAAS_WEBHOOK_TOKEN`.
 
 Cada `git push` na `main` redeploya sozinho (variáveis e `UPLOADS_DIR` permanecem). Faça backup do banco e da pasta de uploads.
 
@@ -147,8 +153,8 @@ O front-end vira estático e a API roda como uma função (`api/index.js`, confi
 
 1. **Banco externo é obrigatório.** O SQLite grava em arquivo e a Vercel não guarda arquivos entre execuções. O sistema aceita Postgres (`DATABASE_URL`, ex.: Neon, que a Vercel cria em *Storage*) ou MySQL (`DB_HOST`, `DB_USER`...). As tabelas são criadas sozinhas no primeiro acesso.
 2. Importe o repositório em vercel.com/new (ou rode `npx vercel` na pasta do projeto).
-3. Em *Settings → Environment Variables* defina: `JWT_SECRET` (24+ caracteres), `APP_URL` (a URL final, ex.: `https://seu-projeto.vercel.app`), `TRUST_PROXY=1`, `DATABASE_URL` (ou `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` para MySQL), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM`, `CRON_SECRET` (qualquer texto longo) e, para pagamentos, `PAGARME_SECRET_KEY`, `PAGARME_PUBLIC_KEY`, `PAGARME_WEBHOOK_TOKEN`.
-4. No Pagar.me, aponte o webhook para `https://seu-projeto.vercel.app/api/webhooks/pagarme/<PAGARME_WEBHOOK_TOKEN>`.
+3. Em *Settings → Environment Variables* defina: `JWT_SECRET` (24+ caracteres), `APP_URL` (a URL final, ex.: `https://seu-projeto.vercel.app`), `TRUST_PROXY=1`, `DATABASE_URL` (ou `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` para MySQL), `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM`, `CRON_SECRET` (qualquer texto longo) e, para pagamentos, `ASAAS_API_KEY`, `ASAAS_WEBHOOK_TOKEN`.
+4. No Asaas, aponte o webhook para `https://seu-projeto.vercel.app/api/webhooks/asaas` (token = `ASAAS_WEBHOOK_TOKEN`).
 
 Limitações na Vercel:
 - **Fotos enviadas pelo painel** (upload de imagem das salas) vão para uma pasta temporária e **somem**. Para uso real, falta ligar um armazenamento (Vercel Blob/S3).

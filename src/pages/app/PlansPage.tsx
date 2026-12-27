@@ -74,7 +74,7 @@ export default function PlansPage() {
     setBusy(null);
   };
 
-  // Volta do Pagar.me: confirma o pagamento direto na fonte e atualiza o plano na tela.
+  // Volta do Asaas: confirma o pagamento direto na fonte e atualiza o plano na tela.
   const returned = params.get('pagamento');
   useEffect(() => {
     if (!returned) return;
@@ -247,7 +247,7 @@ export default function PlansPage() {
           <ShieldCheck size={18} className="mt-0.5 shrink-0 text-sage-700" />
           <p>
             {d.online_payments
-              ? 'Pagamento em ambiente seguro do Pagar.me. O novo plano passa a valer assim que o pagamento é confirmado, e a mensalidade do mês é cobrada por inteiro.'
+              ? 'Pagamento em ambiente seguro do Asaas. O novo plano passa a valer assim que o pagamento é confirmado, e a mensalidade do mês é cobrada por inteiro.'
               : `O pagamento online ainda não está ativado. Para mudar para um plano com mensalidade, fale com a recepção${settings?.business_phone ? ` (${settings.business_phone})` : ''}.`}
           </p>
         </div>

@@ -14,7 +14,7 @@ import { addDays, addMinutesAt, minutesBetween, monthRange, nowLocal, nowStamp }
 import { getSettings } from './settings.js';
 import { CONSUMING, OCCUPYING, assertFree, getBusinessHours, hoursFor, inList, validateWindow } from './availability.js';
 
-/** Valor mínimo para cobrar online (o Pagar.me não aceita menos de R$ 1,00). */
+/** Valor mínimo para cobrar online (abaixo de R$ 1,00 a cobrança online não compensa). */
 export const MIN_ONLINE_CENTS = 100;
 
 export const BOOKING_SELECT = `

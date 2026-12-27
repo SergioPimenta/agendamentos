@@ -1,44 +1,19 @@
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
+import { startAsaasMock } from './helpers/asaasMock.js';
 
-/* ---------- Pagar.me de mentira (só o que a compra de pacote usa) ---------- */
-const KEY = 'sk_test_mock_key';
-const orders = new Map();
-let nextOrder = 1;
-
-const mock = http.createServer((req, res) => {
-  let raw = '';
-  req.on('data', (c) => (raw += c));
-  req.on('end', () => {
-    const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-    const url = new URL(req.url, 'http://x');
-    if (req.method === 'POST' && url.pathname === '/core/v5/orders') {
-      const body = JSON.parse(raw);
-      const id = `or_pkg${nextOrder++}`;
-      const order = { id, code: body.code, amount: body.payments[0].amount, status: 'pending', charges: [], checkouts: [{ id: `chk_${id}`, status: 'open', payment_url: `https://pay.example.test/${id}` }] };
-      orders.set(id, order);
-      return send(200, order);
-    }
-    const m = url.pathname.match(/^\/core\/v5\/orders\/([^/]+)$/);
-    if (req.method === 'GET' && m) return orders.has(m[1]) ? send(200, orders.get(m[1])) : send(404, { message: 'Order not found.' });
-    send(404, { message: 'rota do mock não existe' });
-  });
-});
-await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
-
-const payLastOrder = () => {
-  const o = [...orders.values()].at(-1);
-  o.status = 'paid';
-  o.charges = [{ id: `ch_${o.id}`, status: 'paid', payment_method: 'pix', amount: o.amount, paid_amount: o.amount, paid_at: new Date().toISOString() }];
-};
+/* ---------- Asaas de mentira (só o que a compra usa) ---------- */
+const asaas = await startAsaasMock();
+const mock = asaas.server;
+const orders = asaas.payments;
+const payLastOrder = () => asaas.payLast();
 
 process.env.SQLITE_PATH = ':memory:';
 process.env.NODE_ENV = 'test';
 process.env.ADMIN_PASSWORD = 'senha-admin-123';
 process.env.SEED_DEMO = 'false';
-process.env.PAGARME_SECRET_KEY = KEY;
-process.env.PAGARME_API_URL = `http://127.0.0.1:${mock.address().port}/core/v5`;
+process.env.ASAAS_API_KEY = asaas.KEY;
+process.env.ASAAS_API_URL = asaas.url;
 delete process.env.DB_HOST;
 
 const { createApp } = await import('../index.js');
@@ -80,7 +55,7 @@ before(async () => {
   await new Promise((resolve) => { server = app.listen(0, resolve); });
   base = `http://localhost:${server.address().port}`;
   admin = (await call('POST', '/auth/login', { body: { email: 'admin@harmonizeoser.com.br', password: 'senha-admin-123' } })).body.token;
-  const reg = await call('POST', '/auth/register', { body: { name: 'Cliente Pacote', email: 'pacote@exemplo.com', password: 'senha-forte-1' } });
+  const reg = await call('POST', '/auth/register', { body: { name: 'Cliente Pacote', email: 'pacote@exemplo.com', password: 'senha-forte-1', document: '529.982.247-25' } });
   client = reg.body.token;
   clientId = reg.body.user.id;
   room = (await call('GET', '/rooms')).body.rooms.find((r) => r.price_cents === 5500); // Cachoeira, R$ 55/h
@@ -134,10 +109,10 @@ describe('pacotes de horas', () => {
     assert.equal(off.status, 422);
     assert.match(off.body.message, /recepção/);
 
-    await saveSettings({ pagarme_enabled: 'true' });
+    await saveSettings({ online_enabled: 'true' });
     const r = await call('POST', `/me/packages/${pkg.id}/purchase`, { token: client });
     assert.equal(r.status, 201);
-    assert.match(r.body.payment.checkout_url, /^https:\/\/pay\.example\.test\//);
+    assert.match(r.body.payment.checkout_url, /^https:\/\/sandbox\.asaas\.test\//);
     assert.equal(r.body.payment.amount_cents, 18000);
     assert.equal((await balance()).minutes_available, 0); // ainda não pagou
     assert.equal((await call('GET', '/me/packages', { token: client })).body.pending_package_id, pkg.id);
@@ -274,7 +249,7 @@ describe('pacotes de horas', () => {
   });
 
   it('o pacote pode aparecer para todos os clientes ou só para alguns', async () => {
-    await call('POST', '/auth/register', { body: { name: 'Outra Cliente', email: 'outra-cliente@exemplo.com', password: 'senha-forte-1' } });
+    await call('POST', '/auth/register', { body: { name: 'Outra Cliente', email: 'outra-cliente@exemplo.com', password: 'senha-forte-1', document: '529.982.247-25' } });
     const other = (await call('POST', '/auth/login', { body: { email: 'outra-cliente@exemplo.com', password: 'senha-forte-1' } })).body.token;
     const otherId = (await db.get("SELECT id FROM users WHERE email = 'outra-cliente@exemplo.com'")).id;
     const base = { name: 'Pacote Exclusivo', minutes: 300, price_cents: 15000, validity_days: 30 };

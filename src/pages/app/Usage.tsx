@@ -34,7 +34,7 @@ export default function Usage() {
   const [params, setParams] = useSearchParams();
   const [paying, setPaying] = useState(false);
 
-  // Volta do Pagar.me: confirma o pagamento direto na fonte, sem depender do webhook chegar primeiro.
+  // Volta do Asaas: confirma o pagamento direto na fonte, sem depender do webhook chegar primeiro.
   const returned = params.get('pagamento');
   useEffect(() => {
     if (!returned) return;
@@ -119,7 +119,7 @@ export default function Usage() {
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-sage-dim text-sage-700"><ShieldCheck size={20} /></span>
                   <div>
                     <p className="font-display text-[18px] leading-tight font-medium text-ink">Pague online, com Pix, cartão ou boleto</p>
-                    <p className="mt-1 text-[13px] leading-relaxed text-stone">Ambiente seguro do Pagar.me. Assim que o pagamento é confirmado, a sua fatura é baixada automaticamente.</p>
+                    <p className="mt-1 text-[13px] leading-relaxed text-stone">Ambiente seguro do Asaas. Assim que o pagamento é confirmado, a sua fatura é baixada automaticamente.</p>
                   </div>
                 </div>
                 <Button size="lg" loading={paying} onClick={payOnline} className="shrink-0">Pagar {fmtMoney(u.totals.pending_cents)}</Button>

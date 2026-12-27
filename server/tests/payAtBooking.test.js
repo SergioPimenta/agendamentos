@@ -1,63 +1,20 @@
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
+import { startAsaasMock } from './helpers/asaasMock.js';
 
-/* ---------- Pagar.me de mentira (Pix e cartão tokenizado) ---------- */
-const KEY = 'sk_test_mock_key_direct';
-const orders = new Map();
-const received = [];
-let nextOrder = 1;
-
-const mock = http.createServer((req, res) => {
-  let raw = '';
-  req.on('data', (c) => (raw += c));
-  req.on('end', () => {
-    const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-    const auth = Buffer.from((req.headers.authorization || '').replace('Basic ', ''), 'base64').toString();
-    if (auth !== `${KEY}:`) return send(401, { message: 'Authorization has been denied for this request.' });
-    const url = new URL(req.url, 'http://x');
-
-    if (req.method === 'POST' && url.pathname === '/core/v5/orders') {
-      const body = JSON.parse(raw);
-      const pay = body.payments[0];
-      const id = `or_direct${nextOrder++}`;
-      const amount = pay.amount ?? body.items.reduce((a, i) => a + i.amount * i.quantity, 0);
-      received.push({ id, body });
-      let order;
-      if (pay.payment_method === 'pix') {
-        order = {
-          id, code: body.code, amount, status: 'pending',
-          charges: [{ id: `ch_${id}`, status: 'pending', payment_method: 'pix', amount, last_transaction: { status: 'waiting_payment', qr_code: `00020101021226PIX${id}`, qr_code_url: `https://pagarme.test/qr/${id}.png`, expires_at: new Date(Date.now() + pay.pix.expires_in * 1000).toISOString() } }],
-        };
-      } else if (pay.credit_card.card_token === 'token_denied') {
-        order = { id, code: body.code, amount, status: 'failed', charges: [{ id: `ch_${id}`, status: 'failed', payment_method: 'credit_card', amount, last_transaction: { status: 'not_authorized', success: false, acquirer_message: 'Cartão sem limite disponível' } }] };
-      } else {
-        order = { id, code: body.code, amount, status: 'paid', charges: [{ id: `ch_${id}`, status: 'paid', payment_method: 'credit_card', amount, paid_amount: amount, paid_at: new Date().toISOString(), last_transaction: { status: 'captured', success: true } }] };
-      }
-      orders.set(id, order);
-      return send(200, order);
-    }
-    const m = url.pathname.match(/^\/core\/v5\/orders\/([^/]+)$/);
-    if (req.method === 'GET' && m) return orders.has(m[1]) ? send(200, orders.get(m[1])) : send(404, { message: 'Order not found.' });
-    send(404, { message: 'rota do mock não existe' });
-  });
-});
-await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
-
-const payPix = (orderId) => {
-  const o = orders.get(orderId);
-  o.status = 'paid';
-  o.charges[0] = { ...o.charges[0], status: 'paid', paid_amount: o.amount, paid_at: new Date().toISOString(), last_transaction: { ...o.charges[0].last_transaction, status: 'paid' } };
-};
+/* ---------- Asaas de mentira (Pix com QR code e fatura hospedada) ---------- */
+const asaas = await startAsaasMock();
+const WHK = 'whk_direct_token_1234567890_abcdefghij';
+const { received } = asaas;
+const payPix = (id) => asaas.pay(id, { billingType: 'PIX' });
 
 process.env.SQLITE_PATH = ':memory:';
 process.env.NODE_ENV = 'test';
 process.env.ADMIN_PASSWORD = 'senha-admin-123';
 process.env.SEED_DEMO = 'false';
-process.env.PAGARME_SECRET_KEY = KEY;
-process.env.PAGARME_PUBLIC_KEY = 'pk_test_mock_public';
-process.env.PAGARME_API_URL = `http://127.0.0.1:${mock.address().port}/core/v5`;
-process.env.PAGARME_WEBHOOK_TOKEN = 'whk_direct_token';
+process.env.ASAAS_API_KEY = asaas.KEY;
+process.env.ASAAS_API_URL = asaas.url;
+process.env.ASAAS_WEBHOOK_TOKEN = WHK;
 delete process.env.DB_HOST;
 
 const { createApp } = await import('../index.js');
@@ -103,7 +60,8 @@ const book = async (over = {}, token = client) => {
 };
 
 const payWithPix = (bookingId, over = {}) => call('POST', '/payments/booking', { token: client, body: { booking_id: bookingId, method: 'pix', document: CPF, phone: PHONE, ...over } });
-const payWithCard = (bookingId, token, over = {}) => call('POST', '/payments/booking', { token: client, body: { booking_id: bookingId, method: 'credit_card', card_token: token, installments: 1, document: CPF, phone: PHONE, ...over } });
+/** Cartão: o cliente segue para a fatura do Asaas (a cobrança nasce aqui; o pagamento acontece lá). */
+const startCardLink = (bookingId, over = {}) => call('POST', '/payments', { token: client, body: { scope: 'booking', booking_id: bookingId, document: CPF, ...over } });
 const orderOf = async (paymentId) => (await db.get('SELECT provider_order_id FROM online_payments WHERE id = ?', [paymentId])).provider_order_id;
 
 before(async () => {
@@ -117,11 +75,11 @@ before(async () => {
   rooms = (await call('GET', '/rooms')).body.rooms;
 });
 
-after(() => { server.close(); mock.close(); });
+after(() => { server.close(); asaas.close(); });
 
 describe('pagamento no ato da reserva', () => {
   it('desligado: a reserva confirma na hora, como sempre', async () => {
-    await saveSettings({ pagarme_enabled: 'true', pagarme_methods: 'pix,credit_card', pay_on_booking: 'false' });
+    await saveSettings({ online_enabled: 'true', online_methods: 'pix,credit_card', pay_on_booking: 'false' });
     const r = await book({ start_time: '08:00', end_time: '09:00' });
     assert.equal(r.status, 201);
     assert.equal(r.body.payment_required, false);
@@ -130,12 +88,12 @@ describe('pagamento no ato da reserva', () => {
     assert.equal((await call('GET', '/payments/config', { token: client })).body.pay_on_booking, false);
   });
 
-  it('ligado: a configuração mostra as formas e a chave pública para o popup', async () => {
+  it('ligado: a configuração mostra as formas para o popup', async () => {
     await saveSettings({ pay_on_booking: 'true', booking_hold_minutes: '15' });
     const c = (await call('GET', '/payments/config', { token: client })).body;
     assert.equal(c.pay_on_booking, true);
     assert.deepEqual(c.methods, ['pix', 'credit_card']);
-    assert.equal(c.public_key, 'pk_test_mock_public');
+    assert.equal(c.public_key, undefined);
     assert.equal(c.hold_minutes, 15);
     assert.equal((await call('GET', '/public')).body.settings.pay_on_booking, true);
   });
@@ -172,7 +130,7 @@ describe('pagamento no ato da reserva', () => {
     assert.ok(weekly.body.bookings.every((b) => b.status === 'confirmed'));
   });
 
-  it('Pix: valida CPF e celular, devolve o QR code e reaproveita o mesmo pedido', async () => {
+  it('Pix: valida CPF e celular, devolve o QR code e reaproveita a mesma cobrança', async () => {
     const { booking } = await book({ room_id: rooms[3].id, start_time: '09:00', end_time: '10:00' });
     assert.equal((await payWithPix(booking.id, { document: '111.111.111-11' })).status, 422);
     assert.equal((await payWithPix(booking.id, { phone: '123' })).status, 422);
@@ -184,12 +142,11 @@ describe('pagamento no ato da reserva', () => {
     assert.equal(r.body.booking.status, 'pending');
 
     const sent = received.at(-1).body;
-    assert.equal(sent.payments[0].payment_method, 'pix');
-    assert.equal(sent.payments[0].pix.expires_in >= 120, true);
-    assert.equal(sent.customer.document, '52998224725');
-    assert.equal(sent.customer.document_type, 'CPF');
-    assert.equal(sent.customer.phones.mobile_phone.area_code, '41');
-    assert.equal(sent.items[0].amount, Number(rooms[3].price_cents));
+    assert.equal(sent.billingType, 'PIX');
+    assert.equal(sent.value, Number(rooms[3].price_cents) / 100);
+    assert.equal(sent.dueDate, nowLocal().date);
+    assert.equal(asaas.customersReceived.at(-1).cpfCnpj, '52998224725');
+    assert.equal(asaas.customersReceived.at(-1).mobilePhone, '41999990001');
 
     const before = received.length;
     const again = await payWithPix(booking.id);
@@ -201,7 +158,7 @@ describe('pagamento no ato da reserva', () => {
     assert.equal(u.document, '52998224725');
   });
 
-  it('Pix pago: a confirmação do Pagar.me confirma a reserva', async () => {
+  it('Pix pago: a confirmação do Asaas confirma a reserva', async () => {
     const { booking } = await book({ room_id: rooms[4].id, start_time: '09:00', end_time: '10:00' });
     const p = (await payWithPix(booking.id)).body.payment;
     const orderId = await orderOf(p.id);
@@ -226,27 +183,25 @@ describe('pagamento no ato da reserva', () => {
     assert.ok(cash.movements.some((m) => m.type === 'in' && m.method === 'pix'));
   });
 
-  it('cartão: recusado mantém o horário segurado; aprovado confirma na hora', async () => {
+  it('cartão: abre a fatura do Asaas; pago lá, a reserva confirma ao voltar', async () => {
     const { booking } = await book({ room_id: rooms[5].id, start_time: '09:00', end_time: '10:00' });
-    assert.equal((await payWithCard(booking.id, 'numero-do-cartao-cru')).status, 422); // só aceita token do Pagar.me
+    assert.equal((await startCardLink(booking.id, { document: '111.111.111-11' })).status, 422);
 
-    const denied = await payWithCard(booking.id, 'token_denied');
-    assert.equal(denied.status, 422);
-    assert.match(denied.body.message, /Cartão sem limite disponível/);
-    assert.equal((await call('GET', `/bookings/${booking.id}`, { token: client })).body.booking.status, 'pending');
-    assert.equal((await db.get("SELECT status FROM online_payments WHERE description LIKE ? ORDER BY id DESC LIMIT 1", [`%${booking.code}%`])).status, 'failed');
+    const link = await startCardLink(booking.id);
+    assert.equal(link.status, 201);
+    assert.match(link.body.payment.checkout_url, /^https:\/\/sandbox\.asaas\.test\/i\/pay_mock/);
+    assert.equal(received.at(-1).body.billingType, 'UNDEFINED');
+    assert.equal((await call('GET', `/bookings/${booking.id}`, { token: client })).body.booking.status, 'pending'); // horário segurado
 
-    const ok = await payWithCard(booking.id, 'token_ok');
-    assert.equal(ok.status, 200);
-    assert.equal(ok.body.payment.status, 'paid');
-    assert.equal(ok.body.booking.status, 'confirmed');
+    asaas.pay(await orderOf(link.body.payment.id), { billingType: 'CREDIT_CARD', status: 'CONFIRMED' });
+    const done = await call('POST', `/payments/${link.body.payment.id}/sync`, { token: client });
+    assert.equal(done.body.payment.status, 'paid');
+    assert.equal(done.body.booking.status, 'confirmed');
     assert.equal((await db.get('SELECT payment_method FROM bookings WHERE id = ?', [booking.id])).payment_method, 'cartao');
 
-    const sent = received.at(-1).body;
-    assert.equal(sent.payments[0].credit_card.card_token, 'token_ok');
-    assert.equal(sent.payments[0].credit_card.operation_type, 'auth_and_capture');
-    assert.ok(sent.payments[0].credit_card.statement_descriptor.length <= 13);
-    assert.equal((await payWithCard(booking.id, 'token_ok')).status, 409); // já pago
+    // Pix no popup só aceita o Pix; cartão por esse caminho não existe mais.
+    assert.equal((await call('POST', '/payments/booking', { token: client, body: { booking_id: booking.id, method: 'credit_card', document: CPF, phone: PHONE } })).status, 400);
+    assert.equal((await payWithPix(booking.id)).status, 409); // já pago
   });
 
   it('desistir libera o horário na hora, só para o dono e só enquanto não pago', async () => {
@@ -259,7 +214,9 @@ describe('pagamento no ato da reserva', () => {
     assert.equal(slot.state, 'free');
 
     const paid = await book({ room_id: rooms[1].id, start_time: '12:00', end_time: '13:00' });
-    await payWithCard(paid.booking.id, 'token_ok');
+    const paidLink = (await startCardLink(paid.booking.id)).body.payment;
+    asaas.pay(await orderOf(paidLink.id), { billingType: 'CREDIT_CARD', status: 'CONFIRMED' });
+    await call('POST', `/payments/${paidLink.id}/sync`, { token: client });
     assert.equal((await call('POST', `/bookings/${paid.booking.id}/release-hold`, { token: client })).body.released, false);
     assert.equal((await call('GET', `/bookings/${paid.booking.id}`, { token: client })).body.booking.status, 'confirmed');
   });
@@ -286,12 +243,16 @@ describe('pagamento no ato da reserva', () => {
     await call('POST', `/bookings/${r.booking.id}/release-hold`, { token: client });
 
     payPix(orderId);
-    const hook = await call('POST', '/webhooks/pagarme/whk_direct_token', { body: { type: 'order.paid', data: { id: orderId } } }).catch(() => null);
+    const hook = await fetch(`${base}/api/webhooks/asaas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'asaas-access-token': WHK },
+      body: JSON.stringify({ event: 'PAYMENT_RECEIVED', payment: { id: orderId } }),
+    }).catch(() => null);
     const sync = await call('POST', `/payments/${p.id}/sync`, { token: client });
     assert.equal(sync.body.payment.status, 'paid');
     assert.equal(sync.body.payment.needs_review, true);
     assert.match(sync.body.payment.note, /já tinha sido liberada/);
     assert.equal((await call('GET', `/bookings/${r.booking.id}`, { token: client })).body.booking.status, 'cancelled');
-    assert.ok(hook === null || hook.status === 200 || hook.status === 404);
+    assert.equal(hook.status, 200);
   });
 });

@@ -5,7 +5,7 @@ import { Input, Select, Switch, Textarea } from '../../components/ui/Form';
 import { Card, CardHeader, PageHeader } from '../../components/ui/Misc';
 import { useApi } from '../../hooks/useApi';
 import { WEEKDAYS } from '../../lib/format';
-import { PagarmeSettingsCard } from './PagarmeSettingsCard';
+import { AsaasSettingsCard } from './AsaasSettingsCard';
 import { api } from '../../services/api';
 import type { AdminSettings, BusinessHours } from '../../types';
 
@@ -114,7 +114,7 @@ export default function AdminSettingsPage() {
           <Button className="mt-5" loading={savingS} onClick={saveSettings}>Salvar financeiro</Button>
         </Card>
 
-        <PagarmeSettingsCard s={s} setS={setS} onSave={saveSettings} saving={savingS} />
+        <AsaasSettingsCard s={s} setS={setS} onSave={saveSettings} saving={savingS} />
 
         <Card>
           <CardHeader title="Check-in e check-out" subtitle="Como o cliente registra a chegada e a saída da sala (botão no sistema ou QR da porta)." />

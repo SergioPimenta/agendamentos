@@ -45,7 +45,7 @@ export function ChargeLinkModal({ payment, phone, onClose }: { payment: OnlinePa
           <Button size="sm" variant="soft" icon={copied ? <Check size={15} /> : <Copy size={15} />} onClick={copy}>{copied ? 'Copiado' : 'Copiar'}</Button>
         </div>
         <p className="text-[12.5px] leading-relaxed text-stone">
-          O cliente escolhe Pix, cartão ou boleto na página do Pagar.me. Quando o pagamento é confirmado, a fatura é baixada sozinha e entra no fluxo de caixa.
+          O cliente escolhe Pix, cartão ou boleto na página do Asaas. Quando o pagamento é confirmado, a fatura é baixada sozinha e entra no fluxo de caixa.
           {payment.expires_at && ` O link vale até ${payment.expires_at.slice(8, 10)}/${payment.expires_at.slice(5, 7)} às ${payment.expires_at.slice(11, 16)}.`}
         </p>
       </div>

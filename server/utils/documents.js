@@ -1,4 +1,4 @@
-/** Validação de documentos e telefone (Brasil), usada antes de mandar dados ao Pagar.me. */
+/** Validação de documentos e telefone (Brasil), usada antes de mandar dados ao Asaas. */
 
 export const digits = (s) => String(s ?? '').replace(/\D/g, '');
 
@@ -26,7 +26,7 @@ export function isValidCnpj(value) {
   return check(12) === Number(d[12]) && check(13) === Number(d[13]);
 }
 
-/** Celular/fixo brasileiro → { country_code, area_code, number } (formato do Pagar.me), ou null se inválido. */
+/** Celular/fixo brasileiro → { country_code, area_code, number } (DDD separado do número), ou null se inválido. */
 export function parsePhone(raw) {
   let d = digits(raw);
   if (d.startsWith('55') && d.length >= 12) d = d.slice(2);

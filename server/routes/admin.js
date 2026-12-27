@@ -1480,13 +1480,12 @@ router.put(
         invoice_due_day: z.coerce.number().int().min(1).max(28),
         pay_on_booking: z.boolean().default(false),
         booking_hold_minutes: z.coerce.number().int().min(5).max(60).default(15),
-        pagarme_enabled: z.boolean().default(false),
-        pagarme_methods: z.string().trim().max(60).default('pix,credit_card,boleto').refine(
+        online_enabled: z.boolean().default(false),
+        online_methods: z.string().trim().max(60).default('pix,credit_card,boleto').refine(
           (v) => v.split(',').filter(Boolean).length > 0 && v.split(',').every((m) => ['pix', 'credit_card', 'boleto'].includes(m)),
           'Escolha ao menos uma forma de pagamento.',
         ),
-        pagarme_expires_minutes: z.coerce.number().int().min(30).max(10080).default(1440),
-        pagarme_max_installments: z.coerce.number().int().min(1).max(12).default(1),
+        online_expires_minutes: z.coerce.number().int().min(30).max(10080).default(1440),
         checkin_window_minutes: z.coerce.number().int().min(0).max(240),
         overtime_grace_minutes: z.coerce.number().int().min(0).max(120),
         overtime_charge: z.boolean(),

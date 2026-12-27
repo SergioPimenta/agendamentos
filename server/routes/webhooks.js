@@ -15,16 +15,17 @@ const safeEqual = (a, b) => {
 };
 
 /**
- * Webhook do Pagar.me. A URL leva um segredo (PAGARME_WEBHOOK_TOKEN) e o conteúdo do evento nunca é
- * confiado: o serviço consulta o pedido na API do Pagar.me antes de dar baixa.
- * Responde 200 para tudo que foi entendido (inclusive eventos que ignoramos) e 5xx quando vale o Pagar.me reenviar.
+ * Webhook do Asaas. O Asaas devolve o segredo cadastrado (ASAAS_WEBHOOK_TOKEN) no cabeçalho "asaas-access-token" e o
+ * conteúdo do aviso nunca é confiado: o serviço consulta o pagamento na API do Asaas antes de dar baixa.
+ * Responde 200 para tudo que foi entendido (inclusive eventos que ignoramos) e 5xx quando vale o Asaas reenviar
+ * (depois de 15 falhas seguidas ele pausa a fila de avisos).
  */
 router.post(
-  '/pagarme/:token',
+  '/asaas',
   rateLimit({ windowMs: 60 * 1000, max: 300, key: (req) => req.ip }),
   asyncHandler(async (req, res) => {
-    const expected = config.pagarme.webhookToken;
-    if (!expected || !safeEqual(req.params.token, expected)) throw new HttpError(404, 'Não encontrado.');
+    const expected = config.asaas.webhookToken;
+    if (!expected || !safeEqual(req.get('asaas-access-token') ?? '', expected)) throw new HttpError(401, 'Não autorizado.');
     res.json({ ok: true, ...(await handleWebhookEvent(req.body)) });
   }),
 );

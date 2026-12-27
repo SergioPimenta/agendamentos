@@ -44,13 +44,14 @@ export const config = {
     from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
     notify: process.env.NOTIFY_EMAIL || '',
   },
-  // Pagar.me (pagamentos online). As chaves ficam só aqui, nunca no banco nem no front-end.
-  pagarme: {
-    secretKey: process.env.PAGARME_SECRET_KEY || '',
-    // Chave pública (pk_...): segura para o navegador; só serve para tokenizar o cartão direto no Pagar.me.
-    publicKey: process.env.PAGARME_PUBLIC_KEY || '',
-    apiUrl: (process.env.PAGARME_API_URL || 'https://api.pagar.me/core/v5').replace(/\/$/, ''),
-    webhookToken: process.env.PAGARME_WEBHOOK_TOKEN || '',
+  // Asaas (pagamentos online). A chave de acesso fica só aqui, nunca no banco nem no front-end.
+  asaas: {
+    apiKey: process.env.ASAAS_API_KEY || '',
+    // "sandbox" (testes, conta separada) ou "production". Sem ASAAS_ENV, chave de testes ($aact_hmlg_...) usa o sandbox e as demais, produção.
+    env: (process.env.ASAAS_ENV || '').toLowerCase(),
+    apiUrl: (process.env.ASAAS_API_URL || '').replace(/\/$/, ''),
+    // Segredo que o Asaas devolve no cabeçalho "asaas-access-token" de cada aviso (32 a 255 caracteres).
+    webhookToken: process.env.ASAAS_WEBHOOK_TOKEN || '',
   },
   // Conexa (sistema anterior): recebe os avisos de reserva (webhook) e, com o token, lê a API para conferir. Tudo só no servidor.
   conexa: {

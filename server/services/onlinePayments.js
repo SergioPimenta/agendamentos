@@ -3,26 +3,26 @@ import { db } from '../db/index.js';
 import { digits, isValidCnpj, isValidCpf, parsePhone } from '../utils/documents.js';
 import { isPlaceholderEmail, shownEmail } from '../utils/email.js';
 import { HttpError } from '../utils/http.js';
-import { addMinutesAt, localStampFromIso, nowLocal, nowStamp } from '../utils/time.js';
+import { addMinutesAt, nowLocal, nowStamp } from '../utils/time.js';
 import { CONSUMING, inList } from './availability.js';
 import { MIN_ONLINE_CENTS, formatBRL, getBookingRow, notifyBookingPaid, releaseExpiredHolds } from './bookings.js';
 import { sendTemplated } from './emailTemplates.js';
-import { METHOD_MAP, createCheckoutOrder, createDirectOrder, getOrder, pagarmeConfigured, pagarmeMode } from './pagarme.js';
+import { METHOD_MAP, PAID_STATUSES, REVERSED_STATUSES, asaasBaseUrl, asaasConfigured, asaasMode, createCustomer, createPayment, getPayment, getPixQrCode, toCents } from './asaas.js';
 import { processShiftPurchases } from './fixedShift.js';
 import { activatePackageForReceivable } from './packages.js';
 import { activatePlanForReceivable } from './plans.js';
 import { getSettings, onlinePaymentsReady } from './settings.js';
 
 /**
- * Cobrança online (Pagar.me) das faturas e reservas dos clientes.
+ * Cobrança online (Asaas) das faturas e reservas dos clientes.
  *
- *  1. Criamos o link de pagamento (checkout hospedado) para o valor em aberto e guardamos o que ele quita (`items`).
- *  2. O cliente paga no Pagar.me (Pix, cartão ou boleto).
- *  3. O webhook (ou o retorno do cliente) manda consultar o pedido no Pagar.me. Só depois dessa consulta damos baixa.
+ *  1. Criamos a cobrança no Asaas para o valor em aberto (o cliente paga na fatura hospedada) e guardamos o que ela quita (`items`).
+ *  2. O cliente paga no Asaas (Pix, cartão ou boleto).
+ *  3. O webhook (ou o retorno do cliente) manda consultar a cobrança no Asaas. Só depois dessa consulta damos baixa.
  *  4. A baixa grava data e forma de pagamento, então entra sozinha no Financeiro (contas a receber e fluxo de caixa).
  */
 
-const MIN_CENTS = MIN_ONLINE_CENTS; // o Pagar.me não aceita cobranças abaixo de R$ 1,00
+const MIN_CENTS = MIN_ONLINE_CENTS; // cobranças online abaixo de R$ 1,00 não compensam (e o Pix/boleto podem recusar)
 
 const parseItems = (row) => {
   try { return JSON.parse(row.items); } catch { return { bookings: [], receivables: [] }; }
@@ -93,19 +93,53 @@ async function collectItems({ userId, scope, month, bookingId, receivableId }) {
   return { items, total, description };
 }
 
+const BILLING = { pix: 'PIX', boleto: 'BOLETO', credit_card: 'CREDIT_CARD' };
+const onlineMethods = (rules) => String(rules.online_methods || 'pix,credit_card,boleto').split(',').filter(Boolean);
+
+/** Vencimento (AAAA-MM-DD) e momento em que o link deixa de valer, a partir da validade configurada. */
+const dueIn = (minutes) => {
+  const at = addMinutesAt(nowLocal().at, minutes); // "AAAA-MM-DD HH:MM"
+  return { dueDate: at.slice(0, 10), expiresAt: `${at}:00` };
+};
+
+/** Garante o cadastro do cliente no Asaas (ele exige CPF/CNPJ) e guarda o id para as próximas cobranças. */
+async function ensureCustomer(user) {
+  if (user.asaas_customer_id) return user.asaas_customer_id;
+  const doc = digits(user.document || '');
+  if (!(isValidCpf(doc) || isValidCnpj(doc))) {
+    throw new HttpError(422, 'O cadastro do cliente está sem um CPF ou CNPJ válido (o Asaas exige). Complete o cadastro e tente de novo.');
+  }
+  const ph = parsePhone(user.phone);
+  const id = await createCustomer({
+    name: user.name,
+    email: isPlaceholderEmail(user.email) ? null : user.email,
+    document: doc,
+    phone: ph ? `${ph.area_code}${ph.number}` : null,
+    externalReference: `user-${user.id}`,
+  });
+  await db.run('UPDATE users SET asaas_customer_id = ?, updated_at = ? WHERE id = ?', [id, nowStamp(), user.id]);
+  return id;
+}
+
 /**
  * Gera (ou reaproveita) o link de pagamento. `actor` é quem pediu: o próprio cliente ou a administração.
  * Um cliente só cobra a si mesmo.
  */
-export async function createCharge({ actor, userId, scope, month, bookingId, receivableId, trusted = false, successPath = '/app/consumo' }) {
+export async function createCharge({ actor, userId, scope, month, bookingId, receivableId, document, trusted = false, successPath = '/app/consumo' }) {
   const rules = await getSettings();
   if (!onlinePaymentsReady(rules)) throw new HttpError(422, 'O pagamento online não está ativado.');
   if (actor.role !== 'admin' && Number(actor.id) !== Number(userId)) throw new HttpError(403, 'Você só pode pagar as suas próprias contas.');
   // `trusted`: o próprio servidor gerou o lançamento (ex.: mensalidade de troca de plano) para este cliente.
   if (scope === 'receivable' && actor.role !== 'admin' && !trusted) throw new HttpError(403, 'Apenas a administração gera cobrança de lançamentos avulsos.');
 
-  const user = await db.get('SELECT id, name, email, document FROM users WHERE id = ? AND active = 1', [userId]);
+  const user = await db.get('SELECT id, name, email, document, phone, asaas_customer_id FROM users WHERE id = ? AND active = 1', [userId]);
   if (!user) throw new HttpError(404, 'Cliente não encontrado.');
+  const given = digits(document || '');
+  if (given && !(isValidCpf(given) || isValidCnpj(given))) throw new HttpError(422, 'Informe um CPF ou CNPJ válido.');
+  if (given && given !== digits(user.document || '')) {
+    await db.run('UPDATE users SET document = ?, updated_at = ? WHERE id = ?', [given, nowStamp(), userId]);
+    user.document = given;
+  }
 
   const { items, total, description } = await collectItems({ userId, scope, month, bookingId, receivableId });
   if (total <= 0) throw new HttpError(422, 'Não há nada em aberto para pagar.');
@@ -120,37 +154,32 @@ export async function createCharge({ actor, userId, scope, month, bookingId, rec
   const same = existing.find((e) => JSON.stringify(parseItems(e)) === key);
   if (same) return presentPayment(await paymentRow(same.id));
 
-  const methods = String(rules.pagarme_methods || 'pix,credit_card,boleto').split(',').filter(Boolean);
+  const customer = await ensureCustomer(user);
+  const methods = onlineMethods(rules);
+  const { dueDate, expiresAt } = dueIn(rules.online_expires_minutes);
   const now = nowStamp();
   const created = await db.run(
-    `INSERT INTO online_payments (user_id, kind, description, items, amount_cents, status, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+    `INSERT INTO online_payments (user_id, provider, kind, description, items, amount_cents, status, created_by, created_at, updated_at)
+     VALUES (?, 'asaas', ?, ?, ?, ?, 'pending', ?, ?, ?)`,
     [userId, scope === 'month' ? 'invoice' : scope, description, key, total, actor.id, now, now],
   );
   const id = created.insertId;
 
-  const doc = String(user.document || '').replace(/\D/g, '');
-  // Cliente sem e-mail: o Pagar.me exige um endereço, então vai o e-mail do próprio espaço.
-  const customer = { name: user.name.slice(0, 64), email: (isPlaceholderEmail(user.email) ? (rules.business_email || 'contato@harmonizeoser.com.br') : user.email).slice(0, 64) };
-  if (doc.length === 11) Object.assign(customer, { type: 'individual', document: doc, document_type: 'CPF' });
-  else if (doc.length === 14) Object.assign(customer, { type: 'company', document: doc, document_type: 'CNPJ' });
-
   try {
-    const { orderId, checkoutUrl } = await createCheckoutOrder({
-      code: `HZ-${id}`,
-      description: `${description} — ${rules.business_name}`,
-      amount_cents: total,
+    const payment = await createPayment({
       customer,
-      methods,
-      expiresMinutes: rules.pagarme_expires_minutes,
-      installments: methods.includes('credit_card') ? rules.pagarme_max_installments : 1,
+      // Uma forma só: a fatura já abre nela. Mais de uma: o cliente escolhe (vale o que estiver ativo na conta do Asaas).
+      billingType: methods.length === 1 ? BILLING[methods[0]] ?? 'UNDEFINED' : 'UNDEFINED',
+      amount_cents: total,
+      dueDate,
+      description: `${description} — ${rules.business_name}`,
+      externalReference: `HZ-${id}`,
       successUrl: `${config.appUrl}${successPath}?pagamento=${id}`,
-      metadata: { online_payment_id: String(id), user_id: String(userId) },
-      statementDescriptor: String(rules.business_name || 'HARMONIZEOSER').toUpperCase().replace(/[^A-Z0-9 ]/g, ''),
     });
+    if (!payment.invoiceUrl) throw new HttpError(502, 'O Asaas não devolveu o link de pagamento.');
     await db.run(
       'UPDATE online_payments SET provider_order_id = ?, checkout_url = ?, expires_at = ?, updated_at = ? WHERE id = ?',
-      [orderId, checkoutUrl, `${addMinutesAt(nowLocal().at, rules.pagarme_expires_minutes)}:00`, nowStamp(), id],
+      [payment.id, payment.invoiceUrl, expiresAt, nowStamp(), id],
     );
   } catch (err) {
     await db.run('DELETE FROM online_payments WHERE id = ?', [id]); // não deixa cobrança "fantasma" sem link
@@ -161,19 +190,26 @@ export async function createCharge({ actor, userId, scope, month, bookingId, rec
 
 /* ---------------- confirmar pagamento ---------------- */
 
+/** Quando o Asaas diz que o pagamento caiu (AAAA-MM-DD) → carimbo local. Hoje vira "agora"; dia anterior vira meio-dia. */
+const paidStamp = (p) => {
+  const day = String(p?.confirmedDate || p?.paymentDate || p?.clientPaymentDate || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day === nowLocal().date) return nowStamp();
+  return `${day} 12:00:00`;
+};
+
 /** Dá baixa no que a cobrança quita. Tudo numa transação, e só uma vez (idempotente). */
-async function settle(payment, order, charge) {
-  const paidCents = Number(charge?.paid_amount ?? charge?.amount ?? order.amount ?? 0);
+async function settle(payment, asaasPayment) {
+  const paidCents = toCents(asaasPayment?.value);
   if (paidCents < Number(payment.amount_cents)) {
     await db.run('UPDATE online_payments SET needs_review = 1, note = ?, last_event = ?, updated_at = ? WHERE id = ?', [
-      `Pago a menos: ${formatBRL(paidCents)} de ${formatBRL(Number(payment.amount_cents))}. Confira no Pagar.me.`, 'underpaid', nowStamp(), payment.id,
+      `Pago a menos: ${formatBRL(paidCents)} de ${formatBRL(Number(payment.amount_cents))}. Confira no Asaas.`, 'underpaid', nowStamp(), payment.id,
     ]);
     return false;
   }
 
   const rules = await getSettings();
-  const method = METHOD_MAP[charge?.payment_method?.toLowerCase?.()] ?? 'outro';
-  const stamp = charge?.paid_at ? localStampFromIso(charge.paid_at) : nowStamp();
+  const method = METHOD_MAP[String(asaasPayment?.billingType || '').toUpperCase()] ?? 'outro';
+  const stamp = paidStamp(asaasPayment);
   const items = parseItems(payment);
   let settled = 0;
   let skipped = 0;
@@ -216,13 +252,13 @@ async function settle(payment, order, charge) {
 
     const review = skipped > 0 || cancelledPaid > 0;
     const note = cancelledPaid > 0
-      ? 'Pagamento recebido para uma reserva que já tinha sido liberada (o prazo para pagar acabou). Faça a reserva de novo para o cliente ou estorne no Pagar.me.'
+      ? 'Pagamento recebido para uma reserva que já tinha sido liberada (o prazo para pagar acabou). Faça a reserva de novo para o cliente ou estorne no Asaas.'
       : settled === 0
-        ? 'Pago online, mas as contas já estavam quitadas. Verifique se é preciso estornar no Pagar.me.'
+        ? 'Pago online, mas as contas já estavam quitadas. Verifique se é preciso estornar no Asaas.'
         : skipped > 0 ? 'Parte das contas já estava quitada manualmente.' : null;
     await tx.run(
       `UPDATE online_payments SET status = 'paid', method = ?, paid_at = ?, provider_charge_id = ?, needs_review = ?, note = ?, last_event = 'paid', updated_at = ? WHERE id = ?`,
-      [method, stamp, charge?.id ?? null, review ? 1 : 0, note, nowStamp(), payment.id],
+      [method, stamp, null, review ? 1 : 0, note, nowStamp(), payment.id],
     );
     return true;
   });
@@ -246,63 +282,62 @@ async function settle(payment, order, charge) {
   return done;
 }
 
-/** Atualiza a cobrança com o que o Pagar.me diz agora (consulta o pedido na API). */
+/** Atualiza a cobrança com o que o Asaas diz agora (consulta o pagamento na API). */
 export async function syncPayment(id) {
   const payment = await paymentRow(id);
   if (!payment) throw new HttpError(404, 'Pagamento não encontrado.');
-  if (!payment.provider_order_id) return presentPayment(payment);
+  if (!payment.provider_order_id || payment.provider !== 'asaas') return presentPayment(payment); // cobranças antigas (Pagar.me) não são consultadas
 
-  const order = await getOrder(payment.provider_order_id);
-  const charges = order?.charges ?? [];
-  const paidCharge = charges.find((c) => c.status === 'paid');
+  const remote = await getPayment(payment.provider_order_id);
+  const status = String(remote?.status || '');
 
-  if (paidCharge && payment.status !== 'paid') {
-    await settle(payment, order, paidCharge);
+  if (PAID_STATUSES.includes(status) && payment.status !== 'paid') {
+    await settle(payment, remote);
   } else if (payment.status === 'paid') {
-    // Já quitado aqui; se o Pagar.me estornou depois, avisa a administração (não desfazemos a baixa sozinhos).
-    if (!paidCharge && charges.some((c) => c.status === 'canceled')) {
+    // Já quitado aqui; se o Asaas devolveu ou contestou depois, avisa a administração (não desfazemos a baixa sozinhos).
+    if (REVERSED_STATUSES.includes(status)) {
       await db.run('UPDATE online_payments SET needs_review = 1, note = ?, last_event = ?, updated_at = ? WHERE id = ?', [
-        'Este pagamento foi estornado ou cancelado no Pagar.me. Reabra a cobrança no Financeiro, se for o caso.', 'refunded', nowStamp(), payment.id,
+        'Este pagamento foi estornado ou contestado no Asaas. Reabra a cobrança no Financeiro, se for o caso.', 'refunded', nowStamp(), payment.id,
       ]);
     }
-  } else if (order?.status === 'canceled') {
+  } else if (remote?.deleted === true) {
     await db.run("UPDATE online_payments SET status = 'canceled', last_event = 'canceled', updated_at = ? WHERE id = ?", [nowStamp(), payment.id]);
-  } else if (order?.status === 'failed') {
+  } else if (status === 'CREDIT_CARD_CAPTURE_REFUSED' || remote?.creditCardCaptureRefused) {
     // O cliente pode tentar de novo no mesmo link; só registramos a falha.
     await db.run("UPDATE online_payments SET last_event = 'failed', note = ?, updated_at = ? WHERE id = ?", ['Última tentativa de pagamento foi recusada.', nowStamp(), payment.id]);
   } else {
-    await db.run('UPDATE online_payments SET last_event = ?, updated_at = ? WHERE id = ?', [String(order?.status ?? 'pending').slice(0, 40), nowStamp(), payment.id]);
+    await db.run('UPDATE online_payments SET last_event = ?, updated_at = ? WHERE id = ?', [status.toLowerCase().slice(0, 40) || 'pending', nowStamp(), payment.id]);
   }
   return presentPayment(await paymentRow(id));
 }
 
-/** Evento do webhook → descobre a cobrança pelo pedido e sincroniza. Eventos de outros assuntos são ignorados. */
+/** Aviso do webhook → descobre a cobrança pelo pagamento do Asaas e sincroniza. Eventos de outros assuntos são ignorados. */
 export async function handleWebhookEvent(event) {
-  const type = String(event?.type || '');
-  if (!/^(order|charge|checkout)\./.test(type)) return { handled: false, reason: 'ignored_event' };
-  const data = event?.data ?? {};
-  const orderId = type.startsWith('order.') ? data.id : data.order?.id ?? data.order_id ?? null;
-  if (!orderId) return { handled: false, reason: 'no_order' };
-  const row = await db.get('SELECT id FROM online_payments WHERE provider_order_id = ?', [String(orderId)]);
-  if (!row) return { handled: false, reason: 'unknown_order' };
+  const type = String(event?.event || '');
+  if (!type.startsWith('PAYMENT_')) return { handled: false, reason: 'ignored_event' };
+  const remoteId = event?.payment?.id;
+  if (!remoteId) return { handled: false, reason: 'no_payment' };
+  let row = await db.get('SELECT id FROM online_payments WHERE provider_order_id = ?', [String(remoteId)]);
+  if (!row) {
+    const ref = /^HZ-(\d+)$/.exec(String(event?.payment?.externalReference || ''));
+    if (ref) row = await db.get('SELECT id FROM online_payments WHERE id = ? AND provider_order_id IS NULL', [Number(ref[1])]);
+  }
+  if (!row) return { handled: false, reason: 'unknown_payment' };
   await syncPayment(row.id);
   return { handled: true };
 }
 
-/* ---------------- pagamento da reserva dentro do popup (Pix / cartão) ---------------- */
-
-const secondsUntil = (stamp) => Math.max(0, (Date.parse(`${stamp.replace(' ', 'T')}Z`) - Date.parse(`${nowLocal().stamp.replace(' ', 'T')}Z`)) / 1000);
+/* ---------------- Pix da reserva dentro do popup ---------------- */
 
 /**
- * Cobra a reserva que está "segurada" aguardando pagamento. Pix devolve o QR code; cartão (já tokenizado
- * no navegador) é aprovado ou recusado na hora. Quando o pagamento cai, a reserva é confirmada.
+ * Cobra a reserva que está "segurada" aguardando pagamento, por Pix (devolve o QR code). Cartão e boleto seguem
+ * pela fatura do Asaas (createCharge). Quando o Pix cai, a reserva é confirmada.
  */
-export async function payBookingDirect({ actor, bookingId, method, cardToken, installments = 1, document, phone }) {
+export async function payBookingDirect({ actor, bookingId, method, document, phone }) {
   await releaseExpiredHolds();
   const rules = await getSettings();
   if (!onlinePaymentsReady(rules)) throw new HttpError(422, 'O pagamento online não está ativado.');
-  const methods = String(rules.pagarme_methods || '').split(',');
-  if (!['pix', 'credit_card'].includes(method) || !methods.includes(method)) throw new HttpError(422, 'Esta forma de pagamento não está disponível.');
+  if (method !== 'pix' || !onlineMethods(rules).includes('pix')) throw new HttpError(422, 'Esta forma de pagamento não está disponível.');
 
   const row = await getBookingRow(bookingId);
   if (actor.role !== 'admin' && Number(row.user_id) !== Number(actor.id)) throw new HttpError(404, 'Reserva não encontrada.');
@@ -316,72 +351,50 @@ export async function payBookingDirect({ actor, bookingId, method, cardToken, in
   if (!(isValidCpf(doc) || isValidCnpj(doc))) throw new HttpError(422, 'Informe um CPF ou CNPJ válido.');
   const ph = parsePhone(phone);
   if (!ph) throw new HttpError(422, 'Informe um celular com DDD.');
-  if (method === 'credit_card') {
-    if (!/^token_[A-Za-z0-9]+$/.test(String(cardToken || ''))) throw new HttpError(422, 'Não foi possível ler os dados do cartão. Tente de novo.');
-    installments = Math.min(Math.max(1, Number(installments) || 1), Number(rules.pagarme_max_installments) || 1);
-  }
 
   // Guarda CPF e telefone no cadastro para o próximo pagamento.
   await db.run('UPDATE users SET document = ?, phone = ?, updated_at = ? WHERE id = ?', [doc, `(${ph.area_code}) ${ph.number}`, nowStamp(), row.user_id]);
 
-  // Pix já gerado e ainda válido para esta reserva: mostra o mesmo QR em vez de criar outro pedido.
-  if (method === 'pix') {
-    const open = await db.query(
-      "SELECT id FROM online_payments WHERE kind = 'booking' AND user_id = ? AND status = 'pending' AND pix_qr_code IS NOT NULL AND expires_at > ? AND items LIKE ?",
-      [row.user_id, nowLocal().stamp, `%"id":${Number(bookingId)},%`],
-    );
-    if (open.length) return syncPayment(open[0].id);
-  }
+  // Pix já gerado e ainda válido para esta reserva: mostra o mesmo QR em vez de criar outra cobrança.
+  const open = await db.query(
+    "SELECT id FROM online_payments WHERE kind = 'booking' AND user_id = ? AND status = 'pending' AND pix_qr_code IS NOT NULL AND expires_at > ? AND items LIKE ?",
+    [row.user_id, nowLocal().stamp, `%"id":${Number(bookingId)},%`],
+  );
+  if (open.length) return syncPayment(open[0].id);
+
+  const user = await db.get('SELECT id, name, email, document, phone, asaas_customer_id FROM users WHERE id = ?', [row.user_id]);
+  const customer = await ensureCustomer(user);
 
   const description = `Reserva ${row.code} — ${row.room_name}, ${row.date.split('-').reverse().join('/')} ${row.start_time}`;
   const now = nowStamp();
   const created = await db.run(
-    `INSERT INTO online_payments (user_id, kind, description, items, amount_cents, status, created_by, created_at, updated_at)
-     VALUES (?, 'booking', ?, ?, ?, 'pending', ?, ?, ?)`,
+    `INSERT INTO online_payments (user_id, provider, kind, description, items, amount_cents, status, created_by, created_at, updated_at)
+     VALUES (?, 'asaas', 'booking', ?, ?, ?, 'pending', ?, ?, ?)`,
     [row.user_id, description, JSON.stringify({ bookings: [{ id: Number(bookingId), part: 'price', cents: price }], receivables: [] }), price, actor.id, now, now],
   );
   const id = created.insertId;
 
-  let order;
   try {
-    order = await createDirectOrder({
-      code: `HZ-${id}`,
-      description,
+    const payment = await createPayment({
+      customer,
+      billingType: 'PIX',
       amount_cents: price,
-      customer: {
-        name: String(row.user_name).slice(0, 64),
-        email: (isPlaceholderEmail(row.user_email) ? (rules.business_email || 'contato@harmonizeoser.com.br') : String(row.user_email)).slice(0, 64),
-        type: doc.length === 14 ? 'company' : 'individual',
-        document: doc,
-        document_type: doc.length === 14 ? 'CNPJ' : 'CPF',
-        phones: { mobile_phone: ph },
-      },
-      method,
-      cardToken,
-      installments,
-      expiresSeconds: Math.max(120, Math.floor(secondsUntil(row.hold_until))),
-      metadata: { online_payment_id: String(id), booking_id: String(bookingId), user_id: String(row.user_id) },
-      statementDescriptor: String(rules.business_name || 'HARMONIZEOSER').toUpperCase().replace(/[^A-Z0-9]/g, ''),
+      dueDate: nowLocal().date,
+      description: `${description} — ${rules.business_name}`,
+      externalReference: `HZ-${id}`,
     });
+    const qr = await getPixQrCode(payment.id);
+    if (!qr?.payload) throw new HttpError(502, 'O Asaas não devolveu o código do Pix.');
+    await db.run(
+      'UPDATE online_payments SET provider_order_id = ?, checkout_url = ?, pix_qr_code = ?, expires_at = ?, updated_at = ? WHERE id = ?',
+      [payment.id, payment.invoiceUrl ?? null, qr.payload, row.hold_until, nowStamp(), id],
+    );
   } catch (err) {
     await db.run('DELETE FROM online_payments WHERE id = ?', [id]);
     throw err;
   }
 
-  const charge = order?.charges?.[0];
-  const tx = charge?.last_transaction;
-  await db.run(
-    'UPDATE online_payments SET provider_order_id = ?, provider_charge_id = ?, pix_qr_code = ?, expires_at = ?, updated_at = ? WHERE id = ?',
-    [order.id, charge?.id ?? null, tx?.qr_code ?? null, method === 'pix' && tx?.expires_at ? localStampFromIso(tx.expires_at) : row.hold_until, nowStamp(), id],
-  );
-
-  if (method === 'credit_card' && (order.status === 'failed' || charge?.status === 'failed' || tx?.success === false)) {
-    const why = tx?.acquirer_message || tx?.gateway_response?.errors?.[0]?.message || '';
-    await db.run("UPDATE online_payments SET status = 'failed', note = ?, last_event = 'failed', updated_at = ? WHERE id = ?", [String(why).slice(0, 250) || 'Cartão recusado.', nowStamp(), id]);
-    throw new HttpError(422, `Pagamento recusado${why ? `: ${why}` : '.'} Confira os dados ou use outro cartão.`);
-  }
-
-  return syncPayment(id); // confirma direto no Pagar.me; se já está pago, a reserva é confirmada aqui
+  return syncPayment(id); // confirma direto no Asaas; se já está pago, a reserva é confirmada aqui
 }
 
 /* ---------------- consultas ---------------- */
@@ -405,13 +418,12 @@ export async function getPaymentFor(actor, id) {
 
 /** Situação da integração para a tela de configurações (nunca devolve a chave). */
 export function gatewayStatus() {
-  const token = config.pagarme.webhookToken;
+  const token = config.asaas.webhookToken;
   return {
-    secret_key_configured: pagarmeConfigured(),
-    mode: pagarmeMode(),
-    public_key_configured: Boolean(config.pagarme.publicKey),
+    api_key_configured: asaasConfigured(),
+    mode: asaasMode(),
     webhook_token_configured: Boolean(token),
-    webhook_url: token ? `${config.appUrl}/api/webhooks/pagarme/${token}` : null,
-    api_url: config.pagarme.apiUrl,
+    webhook_url: `${config.appUrl}/api/webhooks/asaas`,
+    api_url: asaasConfigured() ? asaasBaseUrl() : null,
   };
 }

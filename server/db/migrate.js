@@ -185,7 +185,7 @@ const migrations = [
     ],
   },
   {
-    // Pagamentos online (Pagar.me): uma linha por cobrança gerada; `items` guarda o que ela quita.
+    // Pagamentos online (Asaas; antes Pagar.me): uma linha por cobrança gerada; `items` guarda o que ela quita.
     id: '005_online_payments',
     statements: () => [
       `CREATE TABLE IF NOT EXISTS online_payments (
@@ -821,6 +821,17 @@ const migrations = [
       `CREATE INDEX idx_autentique_events_event ON autentique_events (event_id)`,
     ],
   },
+  {
+    // Troca do Pagar.me pelo Asaas: o cliente ganha o id no Asaas e os ajustes de pagamento online perdem o nome do antigo gateway.
+    id: '036_asaas',
+    statements: () => [
+      `ALTER TABLE users ADD COLUMN asaas_customer_id VARCHAR(40) NULL`,
+      ...[['pagarme_enabled', 'online_enabled'], ['pagarme_methods', 'online_methods'], ['pagarme_expires_minutes', 'online_expires_minutes']].map(
+        ([from, to]) => `UPDATE settings SET k = '${to}' WHERE k = '${from}' AND NOT EXISTS (SELECT 1 FROM (SELECT k FROM settings) AS s WHERE s.k = '${to}')`,
+      ),
+      `DELETE FROM settings WHERE k = 'pagarme_max_installments'`,
+    ],
+  },
 ];
 
 /**
@@ -868,10 +879,9 @@ const DEFAULT_SETTINGS = {
   notice_message: '',
   pay_on_booking: 'false',
   booking_hold_minutes: '15',
-  pagarme_enabled: 'false',
-  pagarme_methods: 'pix,credit_card,boleto',
-  pagarme_expires_minutes: '1440',
-  pagarme_max_installments: '1',
+  online_enabled: 'false',
+  online_methods: 'pix,credit_card,boleto',
+  online_expires_minutes: '1440',
   invoice_due_day: '10',
   checkin_window_minutes: '15',
   overtime_grace_minutes: '10',

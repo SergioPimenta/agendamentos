@@ -215,10 +215,9 @@ export interface AdminSettings extends PublicSettings {
   invoice_due_day: number;
   pay_on_booking: boolean;
   booking_hold_minutes: number;
-  pagarme_enabled: boolean;
-  pagarme_methods: string;
-  pagarme_expires_minutes: number;
-  pagarme_max_installments: number;
+  online_enabled: boolean;
+  online_methods: string;
+  online_expires_minutes: number;
 }
 
 export interface Slot {
@@ -502,7 +501,7 @@ export interface FinanceOverview {
   next_payables: { id: number; description: string; party: string; due_date: string; amount_cents: number; status: FinStatus }[];
 }
 
-/* ---------- Pagamento online (Pagar.me) ---------- */
+/* ---------- Pagamento online (Asaas) ---------- */
 
 /** Pacote de horas à venda (configurado pela administração em Pacotes de horas). */
 export interface HourPackage {
@@ -641,20 +640,17 @@ export interface OnlinePayment {
 }
 
 export interface GatewayStatus {
-  secret_key_configured: boolean;
-  public_key_configured: boolean;
-  mode: 'none' | 'test' | 'live' | 'unknown';
+  api_key_configured: boolean;
+  mode: 'none' | 'sandbox' | 'production';
   webhook_token_configured: boolean;
-  webhook_url: string | null;
-  api_url: string;
+  webhook_url: string;
+  api_url: string | null;
 }
 
 /** O que o popup de reserva precisa para oferecer o pagamento na hora. */
 export interface PaymentConfig {
   pay_on_booking: boolean;
   methods: ('pix' | 'credit_card')[];
-  public_key: string | null;
-  max_installments: number;
   hold_minutes: number;
 }
 

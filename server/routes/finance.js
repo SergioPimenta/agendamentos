@@ -21,7 +21,7 @@ import {
   updateEntry,
 } from '../services/finance.js';
 import { createCharge, gatewayStatus, listPayments, syncPayment } from '../services/onlinePayments.js';
-import { pingPagarme, pagarmeMode } from '../services/pagarme.js';
+import { asaasMode, pingAsaas } from '../services/asaas.js';
 import { getSettings } from '../services/settings.js';
 import { db } from '../db/index.js';
 import { HttpError, asyncHandler, parse } from '../utils/http.js';
@@ -29,7 +29,7 @@ import { DATE_RE, isValidDate, nowLocal } from '../utils/time.js';
 
 const router = express.Router();
 router.use(verifyToken, requireAdmin);
-// A conexão com o Pagar.me também é testada na tela de Configurações.
+// A conexão com o Asaas também é testada na tela de Configurações.
 router.use((req, res, next) => requireModule(req.path.startsWith('/gateway') ? ['finance', 'settings'] : ['finance'])(req, res, next));
 
 const date = z.string().regex(DATE_RE, 'Data inválida').refine(isValidDate, 'Data inválida');
@@ -238,7 +238,7 @@ router.post('/payables/:id/reopen', asyncHandler(async (req, res) => {
   res.json({ ok: true });
 }));
 
-/* ---------------- pagamentos online (Pagar.me) ---------------- */
+/* ---------------- pagamentos online (Asaas) ---------------- */
 
 router.get(
   '/payments',
@@ -275,12 +275,12 @@ router.post(
 
 router.get('/gateway', asyncHandler(async (_req, res) => res.json(gatewayStatus())));
 
-/** Testa se a chave secreta configurada é aceita pelo Pagar.me. */
+/** Testa se a chave configurada é aceita pelo Asaas. */
 router.post(
   '/gateway/test',
   asyncHandler(async (_req, res) => {
-    await pingPagarme();
-    res.json({ ok: true, mode: pagarmeMode() });
+    await pingAsaas();
+    res.json({ ok: true, mode: asaasMode() });
   }),
 );
 

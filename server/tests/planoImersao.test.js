@@ -1,41 +1,19 @@
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
+import { startAsaasMock } from './helpers/asaasMock.js';
 
-/* ---------- Pagar.me de mentira (só o que a compra usa) ---------- */
-const orders = new Map();
-let nextOrder = 1;
-const mock = http.createServer((req, res) => {
-  let raw = '';
-  req.on('data', (c) => (raw += c));
-  req.on('end', () => {
-    const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-    const url = new URL(req.url, 'http://x');
-    if (req.method === 'POST' && url.pathname === '/core/v5/orders') {
-      const body = JSON.parse(raw);
-      const id = `or_imersao${nextOrder++}`;
-      const order = { id, code: body.code, amount: body.payments[0].amount, status: 'pending', charges: [], checkouts: [{ id: `chk_${id}`, status: 'open', payment_url: `https://pay.example.test/${id}` }] };
-      orders.set(id, order);
-      return send(200, order);
-    }
-    const m = url.pathname.match(/^\/core\/v5\/orders\/([^/]+)$/);
-    if (req.method === 'GET' && m) return orders.has(m[1]) ? send(200, orders.get(m[1])) : send(404, { message: 'Order not found.' });
-    send(404, { message: 'rota do mock não existe' });
-  });
-});
-await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
-const payLastOrder = () => {
-  const o = [...orders.values()].at(-1);
-  o.status = 'paid';
-  o.charges = [{ id: `ch_${o.id}`, status: 'paid', payment_method: 'pix', amount: o.amount, paid_amount: o.amount, paid_at: new Date().toISOString() }];
-};
+/* ---------- Asaas de mentira (só o que a compra usa) ---------- */
+const asaas = await startAsaasMock();
+const mock = asaas.server;
+const orders = asaas.payments;
+const payLastOrder = () => asaas.payLast();
 
 process.env.SQLITE_PATH = ':memory:';
 process.env.NODE_ENV = 'test';
 process.env.ADMIN_PASSWORD = 'senha-admin-123';
 process.env.SEED_DEMO = 'false';
-process.env.PAGARME_SECRET_KEY = 'sk_test_mock_key';
-process.env.PAGARME_API_URL = `http://127.0.0.1:${mock.address().port}/core/v5`;
+process.env.ASAAS_API_KEY = asaas.KEY;
+process.env.ASAAS_API_URL = asaas.url;
 delete process.env.DB_HOST;
 
 const { createApp } = await import('../index.js');
@@ -74,8 +52,8 @@ before(async () => {
   const app = await createApp();
   await new Promise((resolve) => { server = app.listen(0, resolve); });
   base = `http://localhost:${server.address().port}`;
-  client = (await call('POST', '/auth/register', { body: { name: 'Cliente Imersão', email: 'imersao@exemplo.com', password: 'senha-forte-1' } })).body.token;
-  await saveSettings({ pagarme_enabled: 'true' });
+  client = (await call('POST', '/auth/register', { body: { name: 'Cliente Imersão', email: 'imersao@exemplo.com', password: 'senha-forte-1', document: '529.982.247-25' } })).body.token;
+  await saveSettings({ online_enabled: 'true' });
   await db.run("UPDATE business_hours SET is_open = 1, open_time = '07:00', close_time = '22:00'");
   await db.run("DELETE FROM schema_migrations WHERE id = '031_plano_imersao'");
   await migrate();

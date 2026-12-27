@@ -1,44 +1,20 @@
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
+import { startAsaasMock } from './helpers/asaasMock.js';
 
-/* ---------- Pagar.me de mentira (só o que a troca de plano usa) ---------- */
-const KEY = 'sk_test_mock_key';
-const orders = new Map();
-let nextOrder = 1;
-
-const mock = http.createServer((req, res) => {
-  let raw = '';
-  req.on('data', (c) => (raw += c));
-  req.on('end', () => {
-    const send = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-    const url = new URL(req.url, 'http://x');
-    if (req.method === 'POST' && url.pathname === '/core/v5/orders') {
-      const body = JSON.parse(raw);
-      const id = `or_plan${nextOrder++}`;
-      const order = { id, code: body.code, amount: body.payments[0].amount, status: 'pending', charges: [], checkouts: [{ id: `chk_${id}`, status: 'open', payment_url: `https://pay.example.test/${id}` }], body };
-      orders.set(id, order);
-      return send(200, order);
-    }
-    const m = url.pathname.match(/^\/core\/v5\/orders\/([^/]+)$/);
-    if (req.method === 'GET' && m) return orders.has(m[1]) ? send(200, orders.get(m[1])) : send(404, { message: 'Order not found.' });
-    send(404, { message: 'rota do mock não existe' });
-  });
-});
-await new Promise((resolve) => mock.listen(0, '127.0.0.1', resolve));
-
-const payOrder = (id) => {
-  const o = orders.get(id);
-  o.status = 'paid';
-  o.charges = [{ id: `ch_${id}`, status: 'paid', payment_method: 'pix', amount: o.amount, paid_amount: o.amount, paid_at: new Date().toISOString() }];
-};
+/* ---------- Asaas de mentira (só o que a compra usa) ---------- */
+const asaas = await startAsaasMock();
+const mock = asaas.server;
+const orders = asaas.payments;
+const payLastOrder = () => asaas.payLast();
+const payOrder = (id, opts) => asaas.pay(id, opts);
 
 process.env.SQLITE_PATH = ':memory:';
 process.env.NODE_ENV = 'test';
 process.env.ADMIN_PASSWORD = 'senha-admin-123';
 process.env.SEED_DEMO = 'false';
-process.env.PAGARME_SECRET_KEY = KEY;
-process.env.PAGARME_API_URL = `http://127.0.0.1:${mock.address().port}/core/v5`;
+process.env.ASAAS_API_KEY = asaas.KEY;
+process.env.ASAAS_API_URL = asaas.url;
 delete process.env.DB_HOST;
 
 const { createApp } = await import('../index.js');
@@ -74,7 +50,7 @@ before(async () => {
   await new Promise((resolve) => { server = app.listen(0, resolve); });
   base = `http://localhost:${server.address().port}`;
   admin = (await call('POST', '/auth/login', { body: { email: 'admin@harmonizeoser.com.br', password: 'senha-admin-123' } })).body.token;
-  client = (await call('POST', '/auth/register', { body: { name: 'Cliente Plano', email: 'plano@exemplo.com', password: 'senha-forte-1' } })).body.token;
+  client = (await call('POST', '/auth/register', { body: { name: 'Cliente Plano', email: 'plano@exemplo.com', password: 'senha-forte-1', document: '529.982.247-25' } })).body.token;
 });
 
 after(() => { server.close(); mock.close(); });
@@ -100,12 +76,12 @@ describe('o cliente escolhe o plano', () => {
   });
 
   it('plano pago gera a cobrança e só vale depois do pagamento confirmado', async () => {
-    await saveSettings({ pagarme_enabled: 'true' });
+    await saveSettings({ online_enabled: 'true' });
     const raiz = planByName('Plano Raiz');
     const r = await call('POST', `/me/plans/${raiz.id}/subscribe`, { token: client });
     assert.equal(r.status, 201);
     assert.equal(r.body.activated, false);
-    assert.match(r.body.payment.checkout_url, /^https:\/\/pay\.example\.test\//);
+    assert.match(r.body.payment.checkout_url, /^https:\/\/sandbox\.asaas\.test\//);
     assert.equal(r.body.payment.amount_cents, 14400);
     assert.match(r.body.payment.description, /Mensalidade Plano Raiz/);
     assert.equal(await myPlan(), 'Modo Brisa'); // ainda não pagou
@@ -117,7 +93,7 @@ describe('o cliente escolhe o plano', () => {
     const again = await call('POST', `/me/plans/${raiz.id}/subscribe`, { token: client });
     assert.equal(again.body.payment.id, r.body.payment.id);
 
-    // O Pagar.me confirma; ao voltar, o cliente sincroniza e o plano passa a valer.
+    // O Asaas confirma; ao voltar, o cliente sincroniza e o plano passa a valer.
     const orderId = [...orders.keys()].at(-1);
     payOrder(orderId);
     const sync = await call('POST', `/payments/${r.body.payment.id}/sync`, { token: client });

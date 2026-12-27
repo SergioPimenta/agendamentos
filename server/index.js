@@ -39,7 +39,7 @@ export async function createApp() {
           fontSrc: ["'self'", 'https://fonts.gstatic.com'],
           imgSrc: ["'self'", 'data:', 'blob:'],
           scriptSrc: ["'self'"],
-          connectSrc: ["'self'", 'https://api.pagar.me'],
+          connectSrc: ["'self'"],
           frameAncestors: ["'none'"],
           upgradeInsecureRequests: config.isProd && process.env.FORCE_HTTPS === 'true' ? [] : null,
         },

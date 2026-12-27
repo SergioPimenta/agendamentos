@@ -7,7 +7,7 @@ import { getSettings, onlinePaymentsReady } from './settings.js';
 /**
  * Pacotes de horas.
  *  - A administração monta o catálogo (`hour_packages`): horas, preço, validade e textos.
- *  - O cliente compra pelo Pagar.me: nasce uma compra pendente e a conta a receber correspondente; quando o pagamento
+ *  - O cliente compra pelo Asaas: nasce uma compra pendente e a conta a receber correspondente; quando o pagamento
  *    é confirmado (online ou baixa manual) a compra vira saldo de horas, com validade.
  *  - Nas reservas, o saldo é usado depois das horas incluídas no plano, da compra que vence primeiro para a última.
  *    Cada uso fica em `package_usage`; reserva cancelada deixa de contar e as horas voltam sozinhas ao saldo.
