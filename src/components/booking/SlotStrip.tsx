@@ -21,6 +21,9 @@ const LABEL: Record<Slot['state'], string> = {
 export function SlotStrip({ slots, step, onPick, selected }: Props) {
   if (!slots.length) return null;
   const perHour = Math.max(1, Math.round(60 / step));
+  // Trecho escolhido (livre e contínuo): a duração fica centralizada sobre a barra.
+  const chosenIdx = selected ? slots.flatMap((s, i) => (s.state === 'free' && s.time >= selected.start && s.time < selected.end ? [i] : [])) : [];
+  const overlay = chosenIdx.length ? { first: chosenIdx[0], count: chosenIdx.length } : null;
 
   return (
     <div className="-mx-1 overflow-x-auto px-1 pb-1">
@@ -32,7 +35,7 @@ export function SlotStrip({ slots, step, onPick, selected }: Props) {
             </div>
           ))}
         </div>
-        <div className="flex gap-[3px]" role="group" aria-label="Horários do dia">
+        <div className="relative flex gap-[3px]" role="group" aria-label="Horários do dia">
           {slots.map((s, i) => {
             const free = s.state === 'free';
             const inWindow = (t?: Slot) => !!t && t.state === 'free' && !!selected && t.time >= selected.start && t.time < selected.end;
@@ -64,6 +67,15 @@ export function SlotStrip({ slots, step, onPick, selected }: Props) {
               </button>
             );
           })}
+          {overlay && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-y-0 flex items-center justify-center text-[13px] font-semibold text-cream"
+              style={{ left: `${(overlay.first / slots.length) * 100}%`, width: `${(overlay.count / slots.length) * 100}%` }}
+            >
+              {fmtDuration(overlay.count * step)}
+            </span>
+          )}
         </div>
         {selected && (
           <p className="mt-2 text-[12.5px] font-semibold text-sage-800">
