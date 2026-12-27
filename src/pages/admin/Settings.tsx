@@ -102,6 +102,7 @@ export default function AdminSettingsPage() {
           <div className="flex flex-col gap-6">
             <Card>
               <CardHeader title="Regras de reserva" />
+              <h3 className="mb-3 text-[12px] font-semibold uppercase tracking-wide text-stone-light">Agendamento</h3>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Select label="Intervalo dos horários" value={s.slot_step_minutes} onChange={num('slot_step_minutes')} hint="Granularidade da agenda.">
                   <option value={15}>15 minutos</option>
@@ -109,19 +110,44 @@ export default function AdminSettingsPage() {
                   <option value={60}>1 hora</option>
                 </Select>
                 <Input label="Antecedência mínima (min)" type="number" min={0} value={s.min_notice_minutes} onChange={num('min_notice_minutes')} hint="Quanto antes do início o cliente precisa reservar." />
-                <Input label="Reservar com até (dias)" type="number" min={1} max={365} value={s.max_advance_days} onChange={num('max_advance_days')} />
-                <Input label="Sem custo até (horas antes)" type="number" min={0} max={168} value={s.cancel_min_hours} onChange={num('cancel_min_hours')} hint="Cancelar ou alterar com essa antecedência não tem custo." />
-                <div className="grid gap-4 sm:grid-cols-3">
-                  <Input label="Faixa intermediária (h)" type="number" min={0} max={168} value={s.cancel_mid_hours} onChange={num('cancel_mid_hours')} hint="Abaixo disso vale a retenção maior." />
-                  <Input label="Retenção intermediária (%)" type="number" min={0} max={100} value={s.cancel_mid_fee_pct} onChange={num('cancel_mid_fee_pct')} hint="Entre a faixa e o prazo sem custo." />
-                  <Input label="Retenção final (%)" type="number" min={0} max={100} value={s.cancel_low_fee_pct} onChange={num('cancel_low_fee_pct')} hint="Abaixo da faixa intermediária." />
-                </div>
-                <Input label="Remanejamentos por crédito" type="number" min={0} max={20} value={s.credit_max_reschedules} onChange={num('credit_max_reschedules')} hint="Em quantas reservas o crédito de uma reserva cancelada pode ser usado. 0 = sem limite." />
-                <Input label="Validade do crédito (dias)" type="number" min={0} max={3650} value={s.bank_credit_days} onChange={num('bank_credit_days')} hint="Contada a partir da data da reserva cancelada. 0 = sem validade." />
+                <Input label="Reservar com até (dias)" type="number" min={1} max={365} value={s.max_advance_days} onChange={num('max_advance_days')} hint="Até quantos dias à frente dá para reservar." />
                 <Input label="Limite de reservas futuras" type="number" min={0} value={s.max_upcoming_bookings} onChange={num('max_upcoming_bookings')} hint="Por cliente. 0 = sem limite." />
                 <Input label="Repetição semanal (máx.)" type="number" min={0} max={52} value={s.max_recurrence_weeks} onChange={num('max_recurrence_weeks')} hint="Semanas extras. 0 = desativa." />
               </div>
-              <div className="mt-6 flex flex-col gap-5 border-t border-ink/8 pt-5">
+
+              <h3 className="mb-1 mt-7 text-[12px] font-semibold uppercase tracking-wide text-stone-light">Cancelamento e alteração</h3>
+              <p className="mb-3 text-[12.5px] text-stone">Quanto o cliente perde ao cancelar ou mudar a reserva, conforme a antecedência. A recepção cancela sem retenção.</p>
+              <div className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-sage-dim px-4 py-3 text-[13.5px] text-sage-800">
+                  <span className="min-w-0 flex-1">Com <b>{s.cancel_min_hours}h ou mais</b> de antecedência</span>
+                  <span className="font-semibold">Sem custo</span>
+                </div>
+                <div className="grid items-end gap-3 rounded-xl bg-amber-dim px-4 py-3 text-[13.5px] text-amber sm:grid-cols-[1fr_auto]">
+                  <span>Entre <b>{s.cancel_mid_hours}h</b> e <b>{s.cancel_min_hours}h</b> de antecedência</span>
+                  <span className="font-semibold">Retém {s.cancel_mid_fee_pct}% do valor</span>
+                </div>
+                <div className="grid items-end gap-3 rounded-xl bg-red-50 px-4 py-3 text-[13.5px] text-red-700 sm:grid-cols-[1fr_auto]">
+                  <span>Com menos de <b>{s.cancel_mid_hours}h</b> de antecedência</span>
+                  <span className="font-semibold">Retém {s.cancel_low_fee_pct}% do valor</span>
+                </div>
+              </div>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <Input label="Sem custo a partir de (horas antes)" type="number" min={0} max={168} value={s.cancel_min_hours} onChange={num('cancel_min_hours')} hint="Prazo para cancelar ou alterar de graça." />
+                <Input label="Limite da 2ª faixa (horas antes)" type="number" min={0} max={168} value={s.cancel_mid_hours} onChange={num('cancel_mid_hours')} hint="Abaixo disso passa a valer a retenção final." />
+                <Input label="Retenção entre as faixas (%)" type="number" min={0} max={100} value={s.cancel_mid_fee_pct} onChange={num('cancel_mid_fee_pct')} hint="Percentual do valor retido na 2ª faixa." />
+                <Input label="Retenção abaixo da 2ª faixa (%)" type="number" min={0} max={100} value={s.cancel_low_fee_pct} onChange={num('cancel_low_fee_pct')} hint="Percentual do valor retido na última faixa." />
+              </div>
+              {s.cancel_mid_hours > s.cancel_min_hours && (
+                <p className="mt-3 rounded-xl bg-amber-dim px-3 py-2.5 text-[12.5px] text-amber">Atenção: o limite da 2ª faixa ({s.cancel_mid_hours}h) é maior que o prazo sem custo ({s.cancel_min_hours}h), então a 2ª faixa não é usada.</p>
+              )}
+
+              <h3 className="mb-1 mt-7 text-[12px] font-semibold uppercase tracking-wide text-stone-light">Crédito de reserva cancelada</h3>
+              <p className="mb-3 text-[12.5px] text-stone">Reserva paga e cancelada vira crédito no banco de horas do cliente (já descontada a retenção).</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Input label="Validade do crédito (dias)" type="number" min={0} max={3650} value={s.bank_credit_days} onChange={num('bank_credit_days')} hint="Contada a partir da data da reserva cancelada. 0 = sem validade." />
+                <Input label="Remanejamentos por crédito" type="number" min={0} max={20} value={s.credit_max_reschedules} onChange={num('credit_max_reschedules')} hint="Em quantas reservas o crédito pode ser usado. 0 = sem limite." />
+              </div>
+              <div className="mt-7 flex flex-col gap-5 border-t border-ink/8 pt-5">
                 <Switch checked={s.require_approval} onChange={(v) => setS({ ...s, require_approval: v })} label="Exigir aprovação da recepção" description="Novas reservas dos clientes ficam pendentes até você aprovar." />
                 <Switch checked={s.allow_signup} onChange={(v) => setS({ ...s, allow_signup: v })} label="Permitir cadastro pelo site" description="Quando desligado, só a recepção cria novos clientes." />
               </div>
