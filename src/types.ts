@@ -225,6 +225,8 @@ export interface AdminSettings extends PublicSettings {
   invoice_due_day: number;
   pay_on_booking: boolean;
   booking_hold_minutes: number;
+  /** Quanto tempo uma reserva fica guardada no carrinho. */
+  cart_hold_minutes: number;
   online_enabled: boolean;
   online_methods: string;
   online_expires_minutes: number;
@@ -634,7 +636,7 @@ export interface OnlinePayment {
   user_id: number;
   user_name?: string;
   user_email?: string;
-  kind: 'invoice' | 'booking' | 'receivable';
+  kind: 'invoice' | 'booking' | 'receivable' | 'cart';
   description: string;
   amount_cents: number;
   status: 'pending' | 'paid' | 'failed' | 'canceled';
@@ -662,6 +664,8 @@ export interface PaymentConfig {
   pay_on_booking: boolean;
   methods: ('pix' | 'credit_card')[];
   hold_minutes: number;
+  /** Carrinho disponível (pagamento online ligado). */
+  cart_enabled?: boolean;
 }
 
 export type ShiftKey = 'morning' | 'afternoon' | 'night' | 'commercial' | 'full';

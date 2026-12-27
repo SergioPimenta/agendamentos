@@ -25,7 +25,7 @@ import {
   updateBooking,
 } from '../services/bookings.js';
 import { checkIn, checkOut, checkoutPreview, findRoomSession, computeOvertime } from '../services/sessions.js';
-import { createCharge, getPaymentFor, payBookingDirect, presentPayment, syncPayment } from '../services/onlinePayments.js';
+import { cartRows, createCharge, getPaymentFor, payBookingDirect, payCartDirect, presentPayment, syncPayment } from '../services/onlinePayments.js';
 import { packagesForClient, purchasePackage } from '../services/packages.js';
 import { previewShift } from '../services/fixedShift.js';
 import { plansForClient, subscribeToPlan } from '../services/plans.js';
@@ -178,11 +178,11 @@ router.post(
   asyncHandler(async (req, res) => {
     const d = parse(
       z.object({
-        scope: z.enum(['month', 'booking']),
+        scope: z.enum(['month', 'booking', 'cart']),
         month: z.string().regex(/^\d{4}-\d{2}$/).optional(),
         booking_id: z.coerce.number().int().positive().optional(),
         document: z.string().trim().max(24).optional(), // o Asaas exige CPF/CNPJ: quem ainda não tem no cadastro informa aqui
-      }).refine((v) => (v.scope === 'month' ? !!v.month : !!v.booking_id), 'Informe o mês ou a reserva.'),
+      }).refine((v) => (v.scope === 'month' ? !!v.month : v.scope === 'booking' ? !!v.booking_id : true), 'Informe o mês ou a reserva.'),
       req.body,
     );
     res.status(201).json({ payment: await createCharge({ actor: req.user, userId: req.user.id, scope: d.scope, month: d.month, bookingId: d.booking_id, document: d.document }) });
@@ -198,6 +198,7 @@ router.get(
     const ready = onlinePaymentsReady(rules);
     res.json({
       pay_on_booking: ready && Boolean(rules.pay_on_booking),
+      cart_enabled: ready, // carrinho: várias reservas, um pagamento só
       methods, // Pix aparece no popup com QR code; cartão abre a fatura do Asaas
       hold_minutes: rules.booking_hold_minutes,
     });
@@ -218,6 +219,13 @@ router.post(
     const own = await getPaymentFor(req.user, Number(req.params.id));
     const payment = await syncPayment(Number(req.params.id));
     let booking = null;
+    if (own.kind === 'cart') {
+      const ids = (JSON.parse(own.items).bookings ?? []).map((i) => i.id);
+      const rules = await getSettings();
+      const bookings = [];
+      for (const id of ids) bookings.push(serializeBooking(await getBookingRow(id), { rules, now: nowLocal(), viewerId: req.user.id }));
+      return res.json({ payment, booking: null, bookings });
+    }
     if (own.kind === 'booking') {
       const item = JSON.parse(own.items).bookings?.[0];
       if (item) booking = serializeBooking(await getBookingRow(item.id), { rules: await getSettings(), now: nowLocal(), viewerId: req.user.id });
@@ -247,6 +255,47 @@ router.post(
   }),
 );
 
+/* ---------------- carrinho ---------------- */
+
+/** Reservas seguradas aguardando o pagamento único (cada uma guarda o horário até `hold_until`). */
+router.get(
+  '/cart',
+  asyncHandler(async (req, res) => {
+    await releaseExpiredHolds();
+    const rules = await getSettings();
+    const rows = await cartRows(req.user.id);
+    const full = [];
+    for (const r of rows) full.push(serializeBooking(await getBookingRow(r.id), { rules, now: nowLocal(), viewerId: req.user.id }));
+    res.json({
+      bookings: full,
+      total_cents: full.reduce((a, b) => a + b.price_cents, 0),
+      expires_at: rows.length ? rows.reduce((m, r) => (r.hold_until < m ? r.hold_until : m), rows[0].hold_until) : null,
+      enabled: onlinePaymentsReady(rules),
+      hold_minutes: rules.cart_hold_minutes,
+    });
+  }),
+);
+
+/** Paga o carrinho inteiro por Pix (devolve o QR code). Cartão/boleto: POST /payments com scope 'cart'. */
+router.post(
+  '/payments/cart',
+  asyncHandler(async (req, res) => {
+    const d = parse(z.object({ method: z.enum(['pix']), document: z.string().trim().max(24), phone: z.string().trim().max(24) }), req.body);
+    const payment = await payCartDirect({ actor: req.user, userId: req.user.id, method: d.method, document: d.document, phone: d.phone });
+    res.json({ payment });
+  }),
+);
+
+/** Esvazia o carrinho: libera os horários na hora. */
+router.post(
+  '/cart/clear',
+  asyncHandler(async (req, res) => {
+    let released = 0;
+    for (const r of await cartRows(req.user.id)) if ((await releaseHold({ actor: req.user, id: Number(r.id) })).released) released++;
+    res.json({ released });
+  }),
+);
+
 /** O cliente desistiu de pagar: libera o horário na hora. */
 router.post(
   '/bookings/:id/release-hold',
@@ -273,6 +322,7 @@ const bookingInput = z.object({
   notes: z.string().trim().max(1000).optional().default(''),
   attendees: z.coerce.number().int().min(1, 'Informe o número de pessoas').max(200).optional().default(1),
   repeat_weeks: z.coerce.number().int().min(0).max(52).optional().default(0),
+  cart: z.boolean().optional().default(false), // segura o horário no carrinho, para pagar várias reservas de uma vez
   skip_conflicts: z.boolean().optional().default(false),
   exclude_booking_id: z.coerce.number().int().positive().optional(),
   guests: guestList.optional().default([]),
@@ -294,7 +344,7 @@ router.post(
     });
     await assertFree(db, {
       roomId: room.id, startAt: `${input.date} ${input.start_time}`, endAt: `${input.date} ${input.end_time}`,
-      buffer: Number(room.buffer_minutes) || 0, excludeId: input.exclude_booking_id ?? null,
+      buffer: isAdmin ? 0 : Number(room.buffer_minutes) || 0, excludeId: input.exclude_booking_id ?? null,
     });
     const pricing = await computePricing(db, { user, room, date: input.date, minutes, excludeId: input.exclude_booking_id ?? null });
     const { package_allocations: _allocations, ...quote } = pricing;

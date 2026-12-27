@@ -61,12 +61,37 @@ const paymentRow = (id) =>
 
 /* ---------------- criar cobrança ---------------- */
 
+/** Reservas seguradas no carrinho do cliente (à espera do pagamento único). */
+export async function cartRows(userId) {
+  return db.query(
+    `SELECT b.id, b.code, b.date, b.start_time, b.end_time, b.price_cents, b.hold_until, r.name AS room_name
+       FROM bookings b JOIN rooms r ON r.id = b.room_id
+      WHERE b.user_id = ? AND b.status = 'pending' AND b.hold_until IS NOT NULL AND b.hold_until >= ?
+        AND b.payment_status = 'pending' AND b.price_cents > 0
+      ORDER BY b.start_at`,
+    [userId, nowStamp()],
+  );
+}
+
+/** Ao ir pagar, garante pelo menos o tempo normal de pagamento para todas as reservas do carrinho. */
+async function extendCartHolds(userId, rules) {
+  const until = `${addMinutesAt(nowLocal().at, rules.booking_hold_minutes || 15)}:00`;
+  await db.run(
+    "UPDATE bookings SET hold_until = ?, updated_at = ? WHERE user_id = ? AND status = 'pending' AND hold_until IS NOT NULL AND hold_until >= ? AND hold_until < ?",
+    [until, nowStamp(), userId, nowStamp(), until],
+  );
+}
+
 /** Monta o que a cobrança vai quitar: partes em aberto de reservas (valor e excedente) e lançamentos avulsos. */
 async function collectItems({ userId, scope, month, bookingId, receivableId }) {
   const items = { bookings: [], receivables: [] };
   let description = '';
 
-  if (scope === 'month' || scope === 'booking') {
+  if (scope === 'cart') {
+    const rows = await cartRows(userId);
+    for (const b of rows) items.bookings.push({ id: Number(b.id), part: 'price', cents: Number(b.price_cents) });
+    description = `Carrinho: ${rows.length} reserva${rows.length === 1 ? '' : 's'}`;
+  } else if (scope === 'month' || scope === 'booking') {
     const where = scope === 'month' ? 'SUBSTR(b.date, 1, 7) = ?' : 'b.id = ?';
     const rows = await db.query(
       `SELECT b.id, b.code, b.date, b.price_cents, b.payment_status, b.overtime_cents, b.overtime_payment_status
@@ -141,6 +166,7 @@ export async function createCharge({ actor, userId, scope, month, bookingId, rec
     user.document = given;
   }
 
+  if (scope === 'cart') await extendCartHolds(userId, rules);
   const { items, total, description } = await collectItems({ userId, scope, month, bookingId, receivableId });
   if (total <= 0) throw new HttpError(422, 'Não há nada em aberto para pagar.');
   if (total < MIN_CENTS) throw new HttpError(422, 'O valor mínimo para pagamento online é R$ 1,00.');
@@ -336,16 +362,37 @@ export async function handleWebhookEvent(event) {
 export async function payBookingDirect({ actor, bookingId, method, document, phone }) {
   await releaseExpiredHolds();
   const rules = await getSettings();
-  if (!onlinePaymentsReady(rules)) throw new HttpError(422, 'O pagamento online não está ativado.');
-  if (method !== 'pix' || !onlineMethods(rules).includes('pix')) throw new HttpError(422, 'Esta forma de pagamento não está disponível.');
-
   const row = await getBookingRow(bookingId);
   if (actor.role !== 'admin' && Number(row.user_id) !== Number(actor.id)) throw new HttpError(404, 'Reserva não encontrada.');
   if (row.payment_status === 'paid') throw new HttpError(409, 'Esta reserva já foi paga.');
   if (row.status !== 'pending' || !row.hold_until) throw new HttpError(422, 'O tempo para pagar esta reserva acabou. Escolha o horário de novo.');
-
   const price = Number(row.price_cents);
   if (price < MIN_CENTS) throw new HttpError(422, 'Não há valor a cobrar nesta reserva.');
+  const description = `Reserva ${row.code} — ${row.room_name}, ${row.date.split('-').reverse().join('/')} ${row.start_time}`;
+  return payHeldPix({ actor, rules, userId: Number(row.user_id), kind: 'booking', description, bookings: [{ id: Number(bookingId), cents: price }], expiresAt: row.hold_until, method, document, phone });
+}
+
+/** Paga o carrinho inteiro (todas as reservas seguradas do cliente) com um Pix só. */
+export async function payCartDirect({ actor, userId, method, document, phone }) {
+  await releaseExpiredHolds();
+  const rules = await getSettings();
+  if (actor.role !== 'admin' && Number(actor.id) !== Number(userId)) throw new HttpError(403, 'Você só pode pagar o seu carrinho.');
+  await extendCartHolds(userId, rules);
+  const rows = await cartRows(userId);
+  if (!rows.length) throw new HttpError(422, 'Seu carrinho está vazio (ou o tempo das reservas acabou).');
+  const total = rows.reduce((a, r) => a + Number(r.price_cents), 0);
+  if (total < MIN_CENTS) throw new HttpError(422, 'Não há valor a cobrar no carrinho.');
+  const expiresAt = rows.reduce((min, r) => (r.hold_until < min ? r.hold_until : min), rows[0].hold_until);
+  return payHeldPix({
+    actor, rules, userId, kind: 'cart', description: `Carrinho: ${rows.length} reserva${rows.length === 1 ? '' : 's'}`,
+    bookings: rows.map((r) => ({ id: Number(r.id), cents: Number(r.price_cents) })), expiresAt, method, document, phone,
+  });
+}
+
+/** Gera o Pix de uma ou mais reservas seguradas; reaproveita o QR code se for exatamente o mesmo conjunto. */
+async function payHeldPix({ actor, rules, userId, kind, description, bookings, expiresAt, method, document, phone }) {
+  if (!onlinePaymentsReady(rules)) throw new HttpError(422, 'O pagamento online não está ativado.');
+  if (method !== 'pix' || !onlineMethods(rules).includes('pix')) throw new HttpError(422, 'Esta forma de pagamento não está disponível.');
 
   const doc = digits(document || '');
   if (!(isValidCpf(doc) || isValidCnpj(doc))) throw new HttpError(422, 'Informe um CPF ou CNPJ válido.');
@@ -353,24 +400,28 @@ export async function payBookingDirect({ actor, bookingId, method, document, pho
   if (!ph) throw new HttpError(422, 'Informe um celular com DDD.');
 
   // Guarda CPF e telefone no cadastro para o próximo pagamento.
-  await db.run('UPDATE users SET document = ?, phone = ?, updated_at = ? WHERE id = ?', [doc, `(${ph.area_code}) ${ph.number}`, nowStamp(), row.user_id]);
+  await db.run('UPDATE users SET document = ?, phone = ?, updated_at = ? WHERE id = ?', [doc, `(${ph.area_code}) ${ph.number}`, nowStamp(), userId]);
 
-  // Pix já gerado e ainda válido para esta reserva: mostra o mesmo QR em vez de criar outra cobrança.
+  const items = { bookings: bookings.map((b) => ({ id: b.id, part: 'price', cents: b.cents })), receivables: [] };
+  const key = JSON.stringify(items);
+  const total = bookings.reduce((a, b) => a + b.cents, 0);
+
+  // Pix já gerado e ainda válido para exatamente isto: mostra o mesmo QR em vez de criar outra cobrança.
   const open = await db.query(
-    "SELECT id FROM online_payments WHERE kind = 'booking' AND user_id = ? AND status = 'pending' AND pix_qr_code IS NOT NULL AND expires_at > ? AND items LIKE ?",
-    [row.user_id, nowLocal().stamp, `%"id":${Number(bookingId)},%`],
+    "SELECT id, items FROM online_payments WHERE kind = ? AND user_id = ? AND status = 'pending' AND pix_qr_code IS NOT NULL AND expires_at > ?",
+    [kind, userId, nowLocal().stamp],
   );
-  if (open.length) return syncPayment(open[0].id);
+  const same = open.find((e) => JSON.stringify(parseItems(e)) === key);
+  if (same) return syncPayment(same.id);
 
-  const user = await db.get('SELECT id, name, email, document, phone, asaas_customer_id FROM users WHERE id = ?', [row.user_id]);
+  const user = await db.get('SELECT id, name, email, document, phone, asaas_customer_id FROM users WHERE id = ?', [userId]);
   const customer = await ensureCustomer(user);
 
-  const description = `Reserva ${row.code} — ${row.room_name}, ${row.date.split('-').reverse().join('/')} ${row.start_time}`;
   const now = nowStamp();
   const created = await db.run(
     `INSERT INTO online_payments (user_id, provider, kind, description, items, amount_cents, status, created_by, created_at, updated_at)
-     VALUES (?, 'asaas', 'booking', ?, ?, ?, 'pending', ?, ?, ?)`,
-    [row.user_id, description, JSON.stringify({ bookings: [{ id: Number(bookingId), part: 'price', cents: price }], receivables: [] }), price, actor.id, now, now],
+     VALUES (?, 'asaas', ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+    [userId, kind, description, key, total, actor.id, now, now],
   );
   const id = created.insertId;
 
@@ -378,7 +429,7 @@ export async function payBookingDirect({ actor, bookingId, method, document, pho
     const payment = await createPayment({
       customer,
       billingType: 'PIX',
-      amount_cents: price,
+      amount_cents: total,
       dueDate: nowLocal().date,
       description: `${description} — ${rules.business_name}`,
       externalReference: `HZ-${id}`,
@@ -387,14 +438,14 @@ export async function payBookingDirect({ actor, bookingId, method, document, pho
     if (!qr?.payload) throw new HttpError(502, 'O Asaas não devolveu o código do Pix.');
     await db.run(
       'UPDATE online_payments SET provider_order_id = ?, checkout_url = ?, pix_qr_code = ?, expires_at = ?, updated_at = ? WHERE id = ?',
-      [payment.id, payment.invoiceUrl ?? null, qr.payload, row.hold_until, nowStamp(), id],
+      [payment.id, payment.invoiceUrl ?? null, qr.payload, expiresAt, nowStamp(), id],
     );
   } catch (err) {
     await db.run('DELETE FROM online_payments WHERE id = ?', [id]);
     throw err;
   }
 
-  return syncPayment(id); // confirma direto no Asaas; se já está pago, a reserva é confirmada aqui
+  return syncPayment(id); // confirma direto no Asaas; se já está pago, as reservas são confirmadas aqui
 }
 
 /* ---------------- consultas ---------------- */

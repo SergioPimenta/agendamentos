@@ -86,6 +86,8 @@ pagamento no próprio popup (e no painel da página da sala): o horário fica **
 **Pix** (QR code na tela) ou segue para a fatura do Asaas para pagar com **cartão**, e a reserva só é confirmada quando o pagamento cai.
 Se não pagar a tempo, ou desistir, o horário é liberado.
 
+**Carrinho:** com o pagamento online ligado, o cliente pode usar "Adicionar ao carrinho" ao reservar (inclusive com repetição semanal). Cada reserva fica guardada (`hold_until`, padrão 30 min em Configurações → "Tempo no carrinho") e a página **Carrinho** (`/app/carrinho`) paga todas de uma vez, por Pix ou pela fatura do Asaas (uma cobrança só, `kind = cart`). Ao pagar, todas confirmam juntas; as que passarem do prazo são liberadas sozinhas. Reserva sem valor a cobrar (coberta por plano ou pacote) não entra no carrinho: confirma direto.
+
 - Não passam por esse fluxo: reservas feitas pela recepção, reservas recorrentes (seguem na fatura mensal) e reservas sem valor a cobrar
   (por exemplo, horas incluídas no plano).
 

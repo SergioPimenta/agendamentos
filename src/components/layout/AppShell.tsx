@@ -2,9 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3, Cake, CalendarCheck, CalendarDays, CalendarPlus, DoorOpen, LayoutDashboard, LifeBuoy, LogOut, Menu,
-  Hourglass, Mail, Package, Plug, QrCode, Receipt, Settings, Wallet, ShieldBan, Tags, UserRound, Users, X, ClipboardList, Leaf,
+  Hourglass, Mail, Package, ShoppingCart, Plug, QrCode, Receipt, Settings, Wallet, ShieldBan, Tags, UserRound, Users, X, ClipboardList, Leaf,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useCart } from '../../contexts/CartContext';
 import { cn } from '../../lib/cn';
 import { BrandLogo } from '../brand/brand';
 import { CanopyMotif } from '../brand/harmonizeUi';
@@ -13,12 +14,13 @@ import { InstallAppButton } from '../pwa/InstallApp';
 import { Avatar } from '../ui/Misc';
 
 /** `module`: o item só aparece para quem tem acesso (ao menos de consulta) a uma dessas áreas. */
-interface NavItem { to: string; label: string; icon: ReactNode; end?: boolean; module?: ModuleKey | ModuleKey[] }
+interface NavItem { badge?: number; to: string; label: string; icon: ReactNode; end?: boolean; module?: ModuleKey | ModuleKey[] }
 
 const clientNav: NavItem[] = [
   { to: '/app', label: 'Início', icon: <Leaf size={18} />, end: true },
   { to: '/app/reservar', label: 'Reservar sala', icon: <CalendarPlus size={18} /> },
   { to: '/app/reservas', label: 'Minhas reservas', icon: <CalendarCheck size={18} /> },
+  { to: '/app/carrinho', label: 'Carrinho', icon: <ShoppingCart size={18} /> },
   { to: '/app/salas', label: 'Salas', icon: <DoorOpen size={18} /> },
   { to: '/app/planos', label: 'Planos e pacotes', icon: <Tags size={18} /> },
   { to: '/app/consumo', label: 'Consumo e faturas', icon: <Receipt size={18} /> },
@@ -50,9 +52,11 @@ export function AppShell({ variant }: { variant: 'client' | 'admin' }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const { count: cartCount, cart } = useCart();
   const items = variant === 'admin'
     ? adminNav.filter((i) => !i.module || [i.module].flat().some((m) => can(m)))
-    : clientNav;
+    // O carrinho só aparece quando o pagamento online está ligado (ou se já há algo nele).
+    : clientNav.filter((i) => i.to !== '/app/carrinho' || cart.enabled || cartCount > 0).map((i) => (i.to === '/app/carrinho' ? { ...i, badge: cartCount } : i));
 
   useEffect(() => setOpen(false), [location.pathname]);
 
@@ -91,7 +95,8 @@ export function AppShell({ variant }: { variant: 'client' | 'admin' }) {
                   <>
                     <span className={cn('absolute top-2 bottom-2 left-0 w-[3px] rounded-full bg-sage-light transition-opacity', isActive ? 'opacity-100' : 'opacity-0')} />
                     <span className={cn('transition-colors', isActive ? 'text-sage-light' : 'text-cream/55 group-hover:text-cream/85')}>{item.icon}</span>
-                    {item.label}
+                    <span className="flex-1">{item.label}</span>
+                    {!!item.badge && <span className="min-w-5 rounded-full bg-sage-light px-1.5 text-center text-[11px] font-semibold text-sage-900">{item.badge}</span>}
                   </>
                 )}
               </NavLink>
@@ -147,9 +152,17 @@ export function AppShell({ variant }: { variant: 'client' | 'admin' }) {
       <div className="min-w-0 overflow-x-clip lg:pl-[264px] print:pl-0">
         <header className="sticky top-0 z-30 flex items-center justify-between border-b border-ink/8 bg-sand/85 px-4 py-3 backdrop-blur-xl lg:hidden print:hidden">
           <BrandLogo size="md" to={variant === 'admin' ? '/admin' : '/app'} />
-          <button type="button" onClick={() => setOpen(true)} aria-label="Abrir menu" className="flex h-10 w-10 items-center justify-center rounded-full border border-ink/10 bg-cream">
-            <Menu size={20} />
-          </button>
+          <div className="flex items-center gap-2">
+            {variant === 'client' && (cart.enabled || cartCount > 0) && (
+              <NavLink to="/app/carrinho" aria-label={`Carrinho, ${cartCount} reserva(s)`} className="relative flex h-10 w-10 items-center justify-center rounded-full border border-ink/10 bg-cream text-ink">
+                <ShoppingCart size={19} />
+                {cartCount > 0 && <span className="absolute -top-1 -right-1 min-w-5 rounded-full bg-sage-700 px-1.5 text-center text-[11px] font-semibold text-cream">{cartCount}</span>}
+              </NavLink>
+            )}
+            <button type="button" onClick={() => setOpen(true)} aria-label="Abrir menu" className="flex h-10 w-10 items-center justify-center rounded-full border border-ink/10 bg-cream">
+              <Menu size={20} />
+            </button>
+          </div>
         </header>
         <main className={`page-px mx-auto py-8 lg:py-10 ${variant === 'admin' ? 'max-w-[2200px]' : 'max-w-[1280px]'}`}>
           <Outlet />

@@ -12,10 +12,15 @@ import { Input } from '../ui/Form';
 import { useToast } from '../ui/Feedback';
 
 interface Props {
-  booking: Booking;
+  /** Uma reserva segurada (popup de reserva). */
+  booking?: Booking;
+  /** Carrinho: várias reservas, um pagamento só. */
+  cart?: Booking[];
+  /** Carrinho pago: todas as reservas foram confirmadas. */
+  onCartPaid?: (bookings: Booking[]) => void;
   config: PaymentConfig;
   /** O pagamento caiu e a reserva foi confirmada. */
-  onConfirmed: (b: Booking) => void;
+  onConfirmed?: (b: Booking) => void;
   /** Voltar ao formulário (o horário é liberado). */
   onBack: () => void;
   /** O prazo para pagar acabou. */
@@ -28,7 +33,9 @@ interface Props {
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
-export function PaymentStep({ booking, config, onConfirmed, onBack, onExpired, onBusy, compact }: Props) {
+export function PaymentStep({ booking, cart, config, onConfirmed, onCartPaid, onBack, onExpired, onBusy, compact }: Props) {
+  const list = cart ?? (booking ? [booking] : []);
+  const isCart = !!cart;
   const toast = useToast();
   const { user } = useAuth();
   const hasCard = config.methods.includes('credit_card'); // cartão: abre a fatura hospedada do Asaas
@@ -43,18 +50,19 @@ export function PaymentStep({ booking, config, onConfirmed, onBack, onExpired, o
   const [copied, setCopied] = useState(false);
   const [left, setLeft] = useState(config.hold_minutes * 60);
 
-  const price = booking.price_cents;
+  const price = list.reduce((a, b) => a + b.price_cents, 0);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
   useEffect(() => onBusy(busy), [busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Contagem regressiva do horário segurado.
   useEffect(() => {
+    if (isCart) return; // no carrinho, o prazo é de cada reserva e aparece na própria lista
     const t = setInterval(() => setLeft((s) => s - 1), 1000);
     return () => clearInterval(t);
   }, []);
   useEffect(() => {
-    if (left <= 0) {
+    if (!isCart && left <= 0) {
       toast.error('O tempo para pagar acabou e o horário foi liberado. Escolha o horário de novo.');
       onExpired();
     }
@@ -75,9 +83,10 @@ export function PaymentStep({ booking, config, onConfirmed, onBack, onExpired, o
     const t = setInterval(async () => {
       if (!paymentId.current) return;
       try {
-        const r = await api.post<{ payment: OnlinePayment; booking: Booking | null }>(`/payments/${paymentId.current}/sync`);
+        const r = await api.post<{ payment: OnlinePayment; booking: Booking | null; bookings?: Booking[] }>(`/payments/${paymentId.current}/sync`);
         if (!alive.current) return;
-        if (r.payment.status === 'paid' && r.booking) onConfirmed(r.booking);
+        if (r.payment.status === 'paid' && r.bookings) onCartPaid?.(r.bookings);
+        else if (r.payment.status === 'paid' && r.booking) onConfirmed?.(r.booking);
         else if (r.payment.status === 'failed' || r.payment.status === 'canceled') {
           setError('O pagamento não foi aprovado. Tente outra forma de pagamento.');
         }
@@ -97,9 +106,15 @@ export function PaymentStep({ booking, config, onConfirmed, onBack, onExpired, o
     if (identityError) return setError(identityError);
     setBusy(true);
     try {
-      const r = await api.post<{ payment: OnlinePayment; booking: Booking }>('/payments/booking', { booking_id: booking.id, method: 'pix', document: doc, phone });
+      const r = await api.post<{ payment: OnlinePayment; booking?: Booking }>(
+        isCart ? '/payments/cart' : '/payments/booking',
+        isCart ? { method: 'pix', document: doc, phone } : { booking_id: booking!.id, method: 'pix', document: doc, phone },
+      );
       setPix(r.payment);
-      if (r.payment.status === 'paid') onConfirmed(r.booking);
+      if (r.payment.status === 'paid') {
+        if (isCart) onCartPaid?.(list);
+        else if (r.booking) onConfirmed?.(r.booking);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Não foi possível gerar o Pix.');
     } finally {
@@ -113,7 +128,7 @@ export function PaymentStep({ booking, config, onConfirmed, onBack, onExpired, o
     if (!isValidDocument(doc)) return setError('Informe um CPF ou CNPJ válido.');
     setBusy(true);
     try {
-      const r = await api.post<{ payment: OnlinePayment }>('/payments', { scope: 'booking', booking_id: booking.id, document: doc });
+      const r = await api.post<{ payment: OnlinePayment }>('/payments', isCart ? { scope: 'cart', document: doc } : { scope: 'booking', booking_id: booking!.id, document: doc });
       if (!r.payment.checkout_url) throw new Error('Não foi possível abrir a página de pagamento.');
       window.location.href = r.payment.checkout_url;
     } catch (err) {
@@ -133,7 +148,6 @@ export function PaymentStep({ booking, config, onConfirmed, onBack, onExpired, o
     }
   };
 
-  const minutes = toMin(booking.end_time) - toMin(booking.start_time);
 
   return (
     <div className={compact ? 'flex flex-col gap-6' : 'grid gap-7 md:grid-cols-[1fr_250px]'}>
@@ -191,23 +205,34 @@ export function PaymentStep({ booking, config, onConfirmed, onBack, onExpired, o
         )}
 
         <button type="button" onClick={onBack} disabled={busy} className="inline-flex w-fit cursor-pointer items-center gap-2 text-[13px] font-semibold text-stone hover:text-ink disabled:opacity-50">
-          <ArrowLeft size={15} />Voltar e liberar o horário
+          <ArrowLeft size={15} />{isCart ? 'Voltar ao carrinho' : 'Voltar e liberar o horário'}
         </button>
       </div>
 
       <aside className={cn('flex flex-col gap-4 self-start rounded-[20px] bg-sand p-5', compact ? 'order-first w-full' : 'md:sticky md:top-0')}>
-        <h3 className="font-display text-[16px] font-medium text-ink">Sua reserva</h3>
+        <h3 className="font-display text-[16px] font-medium text-ink">{isCart ? `Seu carrinho (${list.length})` : 'Sua reserva'}</h3>
         <dl className="flex flex-col gap-3 text-[13px]">
-          <div className="flex items-start gap-2.5 text-stone"><CalendarDays size={16} className="mt-0.5 shrink-0 text-sage-700" /><dd className="text-ink">{booking.room.name}<br />{fmtDateLong(booking.date)}</dd></div>
-          <div className="flex items-start gap-2.5 text-stone"><Clock size={16} className="mt-0.5 shrink-0 text-sage-700" /><dd className="text-ink">{booking.start_time} às {booking.end_time} · {fmtDuration(minutes)}</dd></div>
+          {list.map((b) => {
+            const minutes = toMin(b.end_time) - toMin(b.start_time);
+            return (
+              <div key={b.id} className="flex flex-col gap-1.5">
+                <div className="flex items-start gap-2.5 text-stone"><CalendarDays size={16} className="mt-0.5 shrink-0 text-sage-700" /><dd className="text-ink">{b.room.name}<br />{fmtDateLong(b.date)}</dd></div>
+                <div className="flex items-start gap-2.5 text-stone"><Clock size={16} className="mt-0.5 shrink-0 text-sage-700" /><dd className="text-ink">{b.start_time} às {b.end_time} · {fmtDuration(minutes)}{isCart ? ` · ${fmtMoney(b.price_cents)}` : ''}</dd></div>
+              </div>
+            );
+          })}
         </dl>
         <div className="border-t border-ink/10 pt-4">
           <p className="text-[11px] font-semibold tracking-[0.12em] text-stone uppercase">Total</p>
           <p className="mt-1 font-display text-[28px] leading-none font-medium text-ink">{fmtMoney(price)}</p>
         </div>
-        <p className={cn('rounded-xl px-3 py-2.5 text-[12px] leading-snug', left <= 120 ? 'bg-rose-dim text-rose' : 'bg-amber-dim text-amber')}>
-          Horário guardado para você por <strong>{mmss(Math.max(0, left))}</strong>. Depois disso ele é liberado.
-        </p>
+        {isCart ? (
+          <p className="rounded-xl bg-amber-dim px-3 py-2.5 text-[12px] leading-snug text-amber">Ao gerar o pagamento, os horários ficam guardados por mais {config.hold_minutes} minutos. Todas as reservas confirmam juntas.</p>
+        ) : (
+          <p className={cn('rounded-xl px-3 py-2.5 text-[12px] leading-snug', left <= 120 ? 'bg-rose-dim text-rose' : 'bg-amber-dim text-amber')}>
+            Horário guardado para você por <strong>{mmss(Math.max(0, left))}</strong>. Depois disso ele é liberado.
+          </p>
+        )}
         <p className="flex items-start gap-2 text-[11.5px] leading-snug text-stone-light"><ShieldCheck size={14} className="mt-px shrink-0" />Pagamento processado pelo Asaas. Os dados do cartão não passam pelo nosso sistema.</p>
       </aside>
     </div>

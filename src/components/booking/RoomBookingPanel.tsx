@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { AlertCircle, CalendarX2, ChevronDown, Info, MoonStar, Sparkles } from 'lucide-react';
+import { AlertCircle, CalendarX2, ChevronDown, Info, MoonStar, ShoppingCart, Sparkles } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useCart } from '../../contexts/CartContext';
 import { useApi, useDebounced } from '../../hooks/useApi';
 import { cn } from '../../lib/cn';
 import { cancellationSummary } from '../../lib/cancellationPolicy';
@@ -33,6 +34,7 @@ export function RoomBookingPanel({
   room, hours, settings, initial, onBooked,
 }: { room: Room; hours: BusinessHours[]; settings: PublicSettings; initial?: PanelInitial; onBooked?: () => void }) {
   const toast = useToast();
+  const { refresh: refreshCart } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -174,7 +176,9 @@ export function RoomBookingPanel({
     navigate('/login', { state: { from: `${location.pathname}?${q.toString()}` } });
   };
 
-  const submit = async () => {
+  const canCart = !!user && user.role !== 'admin' && !!cfg?.cart_enabled && !!quote && quote.price_cents >= 100;
+
+  const submit = async (asCart = false) => {
     if (blocked) return;
     if (!user) return goLogin();
     const gErr = guestsError(guests, user.email);
@@ -182,10 +186,23 @@ export function RoomBookingPanel({
     setSubmitError('');
     setSaving(true);
     try {
-      const res = await api.post<{ bookings: Booking[]; skipped: { date: string }[]; payment_required?: boolean }>('/bookings', {
+      const res = await api.post<{ bookings: Booking[]; skipped: { date: string }[]; payment_required?: boolean; in_cart?: boolean }>('/bookings', {
         room_id: room.id, date, start_time: start, end_time: end, title, notes,
         attendees: Number(attendees) || 1, repeat_weeks: repeat, skip_conflicts: true, guests: cleanGuests(guests),
+        ...(asCart ? { cart: true } : {}),
       });
+      if (res.in_cart) {
+        const n = res.bookings.length;
+        toast.success(`${n > 1 ? `${n} reservas adicionadas` : 'Reserva adicionada'} ao carrinho. Os horários ficam guardados até você pagar.`);
+        if (res.skipped.length) toast.info(`${res.skipped.length} data(s) foram ignoradas por indisponibilidade.`);
+        await refreshCart();
+        clearTimes();
+        setRepeat(0);
+        setGuests([]);
+        dayQ.reload();
+        onBooked?.();
+        return;
+      }
       if (res.payment_required) {
         setHeld(res.bookings[0]); // horário segurado: segue para o pagamento, aqui mesmo
         return;
@@ -370,7 +387,10 @@ export function RoomBookingPanel({
           <p role="alert" className="flex items-start gap-2 rounded-xl border border-rose/25 bg-rose-dim px-4 py-3 text-[13px] text-rose"><AlertCircle size={16} className="mt-0.5 shrink-0" />{submitError}</p>
         )}
 
-        <Button size="lg" loading={saving} disabled={blocked} onClick={submit} className="w-full">{user ? (needsPayment ? 'Continuar para o pagamento' : 'Reservar') : 'Entrar para reservar'}</Button>
+        <Button size="lg" loading={saving} disabled={blocked} onClick={() => submit()} className="w-full">{user ? (needsPayment ? 'Continuar para o pagamento' : 'Reservar') : 'Entrar para reservar'}</Button>
+        {canCart && (
+          <Button size="lg" variant="secondary" loading={saving} disabled={blocked} onClick={() => submit(true)} className="-mt-1 w-full" icon={<ShoppingCart size={18} />}>Adicionar ao carrinho</Button>
+        )}
 
         {!user && (
           <p className="-mt-1 rounded-xl bg-sage-dim px-3.5 py-2.5 text-center text-[12px] leading-snug text-sage-800">

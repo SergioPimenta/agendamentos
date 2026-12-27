@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertCircle, CalendarDays, Clock, Info, Repeat, Sparkles, Users } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { useCart } from '../../contexts/CartContext';
 import { useDebounced } from '../../hooks/useApi';
 import { cn } from '../../lib/cn';
 import { addDays, fmtDateLong, fmtDuration, fmtMoney, fromMin, toMin, todayStr, weekdayOf } from '../../lib/format';
@@ -45,6 +46,7 @@ const DURATIONS = [30, 60, 90, 120, 180, 240, 300, 480];
 
 export function BookingFormModal({ open, onClose, rooms, hours, settings, admin, booking, initial, onSaved }: Props) {
   const toast = useToast();
+  const { refresh: refreshCart } = useCart();
   const { user } = useAuth();
   const editing = !!booking;
   const step = settings.slot_step_minutes;
@@ -170,9 +172,11 @@ export function BookingFormModal({ open, onClose, rooms, hours, settings, admin,
 
   const needsPayment = !admin && !editing && !!cfg?.pay_on_booking && cfg.methods.length > 0 && form.repeat_weeks === 0 && !!quote && quote.price_cents >= 100;
 
+  const canCart = !admin && !editing && !!cfg?.cart_enabled && !!quote && quote.price_cents >= 100;
+
   const blocked = !!quoteError || quoting || !form.start_time || !form.end_time || !dayHours?.is_open || (admin && !editing && !form.user_id);
 
-  const submit = async (e?: FormEvent) => {
+  const submit = async (e?: FormEvent, asCart = false) => {
     e?.preventDefault();
     if (blocked) return;
     const gErr = guestsError(guests, admin ? undefined : user?.email);
@@ -191,9 +195,17 @@ export function BookingFormModal({ open, onClose, rooms, hours, settings, admin,
         toast.success(fee > 0 ? `Reserva atualizada. Foi lançada a taxa de alteração de ${fmtMoney(fee)} (${r.booking.alteration_fee_pct}%).` : 'Reserva atualizada.');
         onSaved({ created: 0, skipped: 0 });
       } else {
-        const res = await api.post<{ bookings: Booking[]; skipped: { date: string }[]; payment_required?: boolean }>('/bookings', {
-          ...base, repeat_weeks: form.repeat_weeks, skip_conflicts: form.skip_conflicts,
+        const res = await api.post<{ bookings: Booking[]; skipped: { date: string }[]; payment_required?: boolean; in_cart?: boolean }>('/bookings', {
+          ...base, repeat_weeks: form.repeat_weeks, skip_conflicts: form.skip_conflicts, ...(asCart ? { cart: true } : {}),
         });
+        if (res.in_cart) {
+          toast.success(`${res.bookings.length > 1 ? `${res.bookings.length} reservas adicionadas` : 'Reserva adicionada'} ao carrinho. Os horários ficam guardados até você pagar.`);
+          if (res.skipped.length) toast.info(`${res.skipped.length} data(s) foram ignoradas por indisponibilidade.`);
+          await refreshCart();
+          onSaved({ created: res.bookings.length, skipped: res.skipped.length });
+          onClose();
+          return;
+        }
         if (res.payment_required) {
           // O horário ficou segurado: segue para o pagamento, no mesmo popup.
           setHeld(res.bookings[0]);
@@ -250,6 +262,7 @@ export function BookingFormModal({ open, onClose, rooms, hours, settings, admin,
       footer={stage === 'pay' ? undefined : (
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button>
+          {canCart && <Button variant="secondary" onClick={() => submit(undefined, true)} loading={saving} disabled={blocked}>Adicionar ao carrinho</Button>}
           <Button onClick={() => submit()} loading={saving} disabled={blocked}>{editing ? 'Salvar alterações' : needsPayment ? 'Continuar para o pagamento' : 'Confirmar reserva'}</Button>
           <p className="flex items-center justify-between text-[13px] text-stone sm:order-first sm:mr-auto sm:gap-4 md:hidden" aria-live="polite">
             <span>{minutes > 0 ? fmtDuration(minutes) : 'Escolha o horário'}</span>

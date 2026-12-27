@@ -1484,6 +1484,7 @@ router.put(
         invoice_due_day: z.coerce.number().int().min(1).max(28),
         pay_on_booking: z.boolean().default(false),
         booking_hold_minutes: z.coerce.number().int().min(5).max(60).default(15),
+        cart_hold_minutes: z.coerce.number().int().min(5).max(180).default(30),
         online_enabled: z.boolean().default(false),
         online_methods: z.string().trim().max(60).default('pix,credit_card,boleto').refine(
           (v) => v.split(',').filter(Boolean).length > 0 && v.split(',').every((m) => ['pix', 'credit_card', 'boleto'].includes(m)),

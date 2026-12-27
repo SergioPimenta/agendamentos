@@ -186,7 +186,11 @@ export async function createBookings({ actor, input }) {
   const seriesId = dates.length > 1 ? `S-${randomCode(8)}` : null;
   const guestsJson = guestsToDb(normalizeGuestList(input.guests, user.email));
   // Pagamento no ato: só o cliente, em reserva única, quando a cobrança online está ligada e há valor a cobrar.
-  const mayHold = !isAdmin && dates.length === 1 && rules.pay_on_booking && onlinePaymentsReady(rules);
+  // Carrinho: qualquer quantidade de datas fica segurada (por mais tempo) até o pagamento único.
+  const cart = Boolean(input.cart) && !isAdmin;
+  if (cart && !onlinePaymentsReady(rules)) throw new HttpError(422, 'O carrinho depende do pagamento online, que não está ativado.');
+  const mayHold = !isAdmin && onlinePaymentsReady(rules) && (cart || (dates.length === 1 && rules.pay_on_booking));
+  const holdMinutes = cart ? rules.cart_hold_minutes || 30 : rules.booking_hold_minutes || 15;
   let held = false;
   const buffer = isAdmin ? 0 : Number(room.buffer_minutes) || 0; // intervalo de preparo: só a recepção pode ignorar
 
@@ -222,7 +226,7 @@ export async function createBookings({ actor, input }) {
           code, room.id, user.id, date, input.start_time, input.end_time, startAt, endAt, hold ? 'pending' : status,
           input.title || '', input.notes || '', input.attendees, minutes, pricing.included_minutes, pricing.package_minutes,
           pricing.price_cents, pricing.payment_status, seriesId, actor.id, nowStamp(), nowStamp(),
-          hold ? `${addMinutesAt(now.at, rules.booking_hold_minutes || 15)}:00` : null, guestsJson,
+          hold ? `${addMinutesAt(now.at, holdMinutes)}:00` : null, guestsJson,
         ],
       );
       await savePackageUse(tx, r.insertId, pricing.package_allocations);
@@ -240,7 +244,7 @@ export async function createBookings({ actor, input }) {
     // Convidados só são avisados quando a reserva está confirmada (não enquanto aguarda aprovação).
     if (created[0]?.status === 'confirmed') notifyGuestsInvite(created[0].id, { seriesCount: created.length }).catch(() => {});
   }
-  return { bookings: created, skipped, payment_required: held };
+  return { bookings: created, skipped, payment_required: held, in_cart: cart && held };
 }
 
 async function fetchByIds(ids, opts) {

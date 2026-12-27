@@ -3,7 +3,7 @@ import { db } from '../db/index.js';
 
 let cache = null;
 
-const NUMBERS = ['slot_step_minutes', 'min_notice_minutes', 'max_advance_days', 'cancel_min_hours', 'max_upcoming_bookings', 'max_recurrence_weeks', 'invoice_due_day', 'online_expires_minutes', 'booking_hold_minutes', 'checkin_window_minutes', 'overtime_grace_minutes', 'auto_close_minutes', 'bank_credit_days', 'cancel_mid_hours', 'cancel_mid_fee_pct', 'cancel_low_fee_pct', 'credit_max_reschedules'];
+const NUMBERS = ['slot_step_minutes', 'min_notice_minutes', 'max_advance_days', 'cancel_min_hours', 'max_upcoming_bookings', 'max_recurrence_weeks', 'invoice_due_day', 'online_expires_minutes', 'booking_hold_minutes', 'cart_hold_minutes', 'checkin_window_minutes', 'overtime_grace_minutes', 'auto_close_minutes', 'bank_credit_days', 'cancel_mid_hours', 'cancel_mid_fee_pct', 'cancel_low_fee_pct', 'credit_max_reschedules'];
 const BOOLS = ['require_approval', 'allow_signup', 'overtime_charge', 'online_enabled', 'pay_on_booking'];
 
 /** Pagamento online está ligado no painel E a chave do Asaas existe no servidor. */

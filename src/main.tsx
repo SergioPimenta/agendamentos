@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.tsx';
 import { ConfirmProvider, ToastProvider } from './components/ui/Feedback.tsx';
 import { AuthProvider } from './contexts/AuthContext.tsx';
+import { CartProvider } from './contexts/CartContext.tsx';
 import './index.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -12,7 +13,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <ToastProvider>
         <ConfirmProvider>
           <AuthProvider>
-            <App />
+            <CartProvider>
+              <App />
+            </CartProvider>
           </AuthProvider>
         </ConfirmProvider>
       </ToastProvider>

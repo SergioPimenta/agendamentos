@@ -95,6 +95,7 @@ export function AsaasSettingsCard({ s, setS, onSave, saving }: { s: AdminSetting
             {s.pay_on_booking && (
               <Input label="Tempo para pagar (min)" type="number" min={5} max={60} value={s.booking_hold_minutes} onChange={(e) => setS({ ...s, booking_hold_minutes: Number(e.target.value) })} hint="O horário fica guardado por esse tempo. Se o pagamento não acontecer, ele é liberado sozinho." />
             )}
+            <Input label="Tempo no carrinho (min)" type="number" min={5} max={180} value={s.cart_hold_minutes} onChange={(e) => setS({ ...s, cart_hold_minutes: Number(e.target.value) })} hint="O cliente pode juntar várias reservas no carrinho e pagar de uma vez. Cada horário fica guardado por esse tempo; se o pagamento não acontecer, é liberado sozinho. Vale com o pagamento online ligado." />
           </div>
 
           <div>

@@ -898,6 +898,7 @@ const DEFAULT_SETTINGS = {
   notice_message: '',
   pay_on_booking: 'false',
   booking_hold_minutes: '15',
+  cart_hold_minutes: '30',
   online_enabled: 'false',
   online_methods: 'pix,credit_card,boleto',
   online_expires_minutes: '1440',

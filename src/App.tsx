@@ -15,6 +15,7 @@ import { ForgotPassword, ResetPassword } from './pages/auth/PasswordRecovery';
 import ClientHome from './pages/app/ClientHome';
 import Reserve from './pages/app/Reserve';
 import MyBookings from './pages/app/MyBookings';
+import Cart from './pages/app/Cart';
 import RoomsCatalog from './pages/app/RoomsCatalog';
 import Usage from './pages/app/Usage';
 import PlansPage from './pages/app/PlansPage';
@@ -129,6 +130,7 @@ export default function App() {
               <Route index element={<ClientHome />} />
               <Route path="reservar" element={<Reserve />} />
               <Route path="reservas" element={<MyBookings />} />
+              <Route path="carrinho" element={<Cart />} />
               <Route path="salas" element={<RoomsCatalog />} />
               <Route path="salas/:slug" element={<RoomPage />} />
               <Route path="sessao/:slug" element={<RoomSession />} />
