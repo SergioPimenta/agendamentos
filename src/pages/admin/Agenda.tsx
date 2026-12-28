@@ -23,6 +23,8 @@ interface AgendaData {
   bookings: Booking[];
 }
 
+const ALL_ROOMS = -1; // opção "Todas as salas" da visão Semana
+
 export default function Agenda() {
   const [view, setView] = useState<'day' | 'week'>('day');
   const [date, setDate] = useState(todayStr());
@@ -36,7 +38,8 @@ export default function Agenda() {
   const settingsQ = useApi(() => api.get<{ settings: PublicSettings }>('/admin/settings'), []);
 
   const data = q.data;
-  const activeRoom = data ? (data.rooms.find((r) => r.id === roomId) ?? data.rooms[0]) : undefined;
+  const allRooms = roomId === ALL_ROOMS;
+  const activeRoom = data && !allRooms ? (data.rooms.find((r) => r.id === roomId) ?? data.rooms[0]) : undefined;
 
   const hoursOn = (d: string) => data?.hours.find((h) => h.weekday === weekdayOf(d));
 
@@ -52,7 +55,7 @@ export default function Agenda() {
       start: b.start_time,
       end: b.end_time,
       title: b.user?.name ?? b.title,
-      subtitle: view === 'week' ? b.title || b.code : `${b.start_time}–${b.end_time}${b.title ? ` · ${b.title}` : ''}`,
+      subtitle: view === 'week' ? (allRooms ? b.room.name : b.title || b.code) : `${b.start_time}–${b.end_time}${b.title ? ` · ${b.title}` : ''}`,
       tone: b.status === 'pending' ? 'pending' : b.status === 'no_show' ? 'noshow' : b.display_status === 'completed' ? 'done' : 'confirmed',
       label: `${b.user?.name ?? ''} · ${b.room.name} · ${b.start_time}–${b.end_time}`,
       colorKey: b.user?.id,
@@ -79,18 +82,18 @@ export default function Agenda() {
         for (const b of data.bookings) if (b.room.id === room.id) evs.push(bookingEvent(b, String(room.id)));
         blockEvents(String(room.id), date, room.id);
       }
-    } else if (activeRoom) {
+    } else if (activeRoom || allRooms) {
       for (let i = 0; i < 7; i++) {
         const d = addDays(from, i);
         const h = hoursOn(d);
         cols.push({ key: d, title: fmtWeekdayShort(d).replace(/^./, (c) => c.toUpperCase()), subtitle: fmtDateShort(d), today: d === today, open: h?.open_time, close: h?.close_time, closed: !h?.is_open, nowLine: d === today });
-        for (const b of data.bookings) if (b.room.id === activeRoom.id && b.date === d) evs.push(bookingEvent(b, d));
-        blockEvents(d, d, activeRoom.id);
+        for (const b of data.bookings) if ((allRooms || b.room.id === activeRoom?.id) && b.date === d) evs.push(bookingEvent(b, d));
+        blockEvents(d, d, activeRoom?.id ?? null);
       }
     }
     return { columns: cols, events: evs };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, view, date, activeRoom?.id]);
+  }, [data, view, date, activeRoom?.id, allRooms]);
 
   // Legenda: quem aparece na agenda agora (no dia ou na semana/sala exibidos), com a cor de cada um.
   const legend = useMemo(() => {
@@ -112,7 +115,7 @@ export default function Agenda() {
     if (!data) return;
     const initial: BookingFormInitial = view === 'day'
       ? { date, room_id: column ? Number(column) : data.rooms[0]?.id, start_time: time }
-      : { date: column ?? date, room_id: activeRoom?.id, start_time: time };
+      : { date: column ?? date, room_id: activeRoom?.id ?? data.rooms[0]?.id, start_time: time };
     setForm({ initial });
   };
 
@@ -142,7 +145,8 @@ export default function Agenda() {
         <div className="ml-auto flex flex-wrap items-center gap-3">
           {pendingCount > 0 && <span className="rounded-full bg-amber-dim px-3.5 py-1.5 text-[12px] font-semibold text-amber">{pendingCount} aguardando aprovação</span>}
           {view === 'week' && data && (
-            <Select aria-label="Sala" className="py-2" value={activeRoom?.id ?? ''} onChange={(e) => setRoomId(Number(e.target.value))}>
+            <Select aria-label="Sala" className="py-2" value={allRooms ? ALL_ROOMS : activeRoom?.id ?? ''} onChange={(e) => setRoomId(Number(e.target.value))}>
+              <option value={ALL_ROOMS}>Todas as salas</option>
               {data.rooms.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
             </Select>
           )}

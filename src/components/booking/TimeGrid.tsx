@@ -49,6 +49,31 @@ const toneClass: Record<GridEvent['tone'], string> = {
   block: 'bg-hatch bg-clay-dim text-clay border-clay/30 cursor-default',
 };
 
+/** Eventos que se sobrepõem no mesmo horário dividem a largura da coluna (cada um numa "pista"). Bloqueios ficam de fora. */
+function layoutLanes(evs: GridEvent[]) {
+  const out = new Map<string, { lane: number; lanes: number }>();
+  const list = evs.filter((e) => e.tone !== 'block').sort((a, b) => toMin(a.start) - toMin(b.start) || toMin(b.end) - toMin(a.end));
+  let cluster: { ev: GridEvent; lane: number }[] = [];
+  let clusterEnd = 0;
+  const laneEnds: number[] = [];
+  const flush = () => {
+    for (const c of cluster) out.set(c.ev.id, { lane: c.lane, lanes: laneEnds.length });
+    cluster = [];
+    laneEnds.length = 0;
+  };
+  for (const ev of list) {
+    const s = toMin(ev.start);
+    if (cluster.length && s >= clusterEnd) flush();
+    let lane = laneEnds.findIndex((end) => end <= s);
+    if (lane < 0) lane = laneEnds.length;
+    laneEnds[lane] = toMin(ev.end);
+    cluster.push({ ev, lane });
+    clusterEnd = Math.max(clusterEnd, toMin(ev.end));
+  }
+  flush();
+  return out;
+}
+
 export function TimeGrid({ columns, events, step, onEmptyClick }: Props) {
   const { startMin, endMin } = useMemo(() => {
     let s = 24 * 60;
@@ -118,6 +143,7 @@ export function TimeGrid({ columns, events, step, onEmptyClick }: Props) {
 
           {columns.map((c) => {
             const colEvents = events.filter((ev) => ev.column === c.key);
+            const lanes = layoutLanes(colEvents);
             const openTop = c.open && !c.closed ? (toMin(c.open) - startMin) * ppm : 0;
             const openBottom = c.close && !c.closed ? (toMin(c.close) - startMin) * ppm : 0;
             return (
@@ -164,6 +190,10 @@ export function TimeGrid({ columns, events, step, onEmptyClick }: Props) {
                   const top = (toMin(ev.start) - startMin) * ppm;
                   const h = Math.max((toMin(ev.end) - toMin(ev.start)) * ppm - 2, 18);
                   const Tag = ev.onClick ? 'button' : 'div';
+                  const pos = lanes.get(ev.id);
+                  const side = pos && pos.lanes > 1
+                    ? { left: `calc(${(pos.lane * 100) / pos.lanes}% + 4px)`, width: `calc(${100 / pos.lanes}% - 6px)`, right: 'auto' }
+                    : {};
                   const colors = ev.colorKey != null && ev.tone !== 'block' ? eventColors(ev.colorKey, ev.tone) : null;
                   return (
                     <Tag
@@ -182,6 +212,7 @@ export function TimeGrid({ columns, events, step, onEmptyClick }: Props) {
                       style={{
                         top: top + 1,
                         height: h,
+                        ...side,
                         ...(colors && {
                           backgroundColor: colors.background,
                           borderColor: colors.border,
