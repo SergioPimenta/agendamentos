@@ -45,6 +45,7 @@ import { MAX_GUEST_ROWS, importGuests, listGuests } from '../services/clientGues
 import { MAX_BOOKING_ROWS, importBookings } from '../services/bookingImport.js';
 import { MAX_CONTRACT_ROWS, contractSchema, contractsOf, createContract, getContract, importContracts, listContracts, presentContract, updateContract } from '../services/contracts.js';
 import { MAX_PDF_BYTES, apiConfigured as autentiqueConfigured, fileLinks, presentSignature, refreshSignature, sendContractForSignature, signaturesOf } from '../services/autentique.js';
+import { cancelDiscount, createDiscount, listDiscounts } from '../services/discounts.js';
 import { monthStatement, presentRoom } from './app.js';
 
 const router = express.Router();
@@ -60,6 +61,7 @@ router.use('/hour-bank', requireModule(['hour_bank']));
 router.use('/people', requireModule(['clients']));
 router.use('/guests', requireModule(['clients']));
 router.use('/contracts', requireModule(['clients']));
+router.use('/discounts', requireModule(['clients']));
 router.use('/rooms', requireModule(['rooms'], ['agenda', 'bookings', 'packages']));
 router.use('/upload', requireModule(['rooms']));
 router.use('/plans', requireModule(['plans'], ['clients', 'finance']));
@@ -717,6 +719,7 @@ router.get(
       user: presentUser(u),
       people: await listPeople(uid),
       contracts: await contractsOf(uid),
+      discounts: await listDiscounts(uid),
       statement: await monthStatement(uid, month, rules, req.user.id),
       history: history.map((r) => serializeBooking(r, { rules, now, isAdmin: true })),
       lifetime: { bookings: Number(life.bookings), minutes: Number(life.minutes), amount_cents: Number(life.amount), pending_cents: Number(life.pending) },
@@ -799,6 +802,7 @@ router.delete(
     const used = await db.get('SELECT COUNT(*) AS n FROM bookings WHERE user_id = ?', [uid]);
     if (Number(used.n) > 0) throw new HttpError(409, 'Este cliente tem reservas no histórico. Desative a conta em vez de excluir.');
     await db.run('DELETE FROM client_people WHERE user_id = ?', [uid]);
+    await db.run('DELETE FROM client_discounts WHERE user_id = ?', [uid]);
     await db.run('DELETE FROM users WHERE id = ?', [uid]);
     res.json({ ok: true });
   }),
@@ -809,6 +813,42 @@ router.post(
   asyncHandler(async (req, res) => {
     const { month } = parse(z.object({ month: z.string().regex(/^\d{4}-\d{2}$/) }), req.body);
     res.json({ updated: await payInvoice({ userId: Number(req.params.id), month, method: 'outro' }) });
+  }),
+);
+
+/* ---------------- descontos do cliente ---------------- */
+
+const discountInput = z
+  .object({
+    kind: z.enum(['percent', 'fixed']),
+    percent: z.coerce.number().int().min(0).max(100).optional().default(0),
+    amount_cents: z.coerce.number().int().min(0).max(100_000_00).optional().default(0),
+    max_uses: z.coerce.number().int().min(1, 'Informe quantas reservas podem usar o desconto.').max(999),
+    expires_on: date,
+    room_ids: z.array(id).max(50).optional().default([]),
+    note: z.string().trim().max(200).optional().default(''),
+  })
+  .refine((d) => (d.kind === 'percent' ? d.percent >= 1 : d.amount_cents >= 100), {
+    message: 'Informe o desconto (percentual de 1 a 100 ou valor a partir de R$ 1,00).',
+  });
+
+router.post(
+  '/users/:id/discounts',
+  asyncHandler(async (req, res) => {
+    const d = parse(discountInput, req.body);
+    const discount = await createDiscount({
+      userId: Number(req.params.id), actorId: req.user.id, kind: d.kind, percent: d.percent, amountCents: d.amount_cents,
+      maxUses: d.max_uses, expiresOn: d.expires_on, roomIds: d.room_ids, note: d.note,
+    });
+    res.status(201).json({ discount });
+  }),
+);
+
+router.delete(
+  '/discounts/:id',
+  asyncHandler(async (req, res) => {
+    await cancelDiscount(Number(req.params.id));
+    res.json({ ok: true });
   }),
 );
 

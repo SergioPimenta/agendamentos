@@ -10,6 +10,7 @@ import { sendTemplated } from './emailTemplates.js';
 import { onlinePaymentsReady } from './settings.js';
 import { creditCancelledBooking, planPackageUse, revokeCancellationCredit, savePackageUse } from './packages.js';
 import { createFeeReceivable, feeCents, retentionPct } from './cancellationPolicy.js';
+import { bestDiscount } from './discounts.js';
 import { sessionInfo } from './sessionState.js';
 import { addDays, addMinutesAt, minutesBetween, monthRange, nowLocal, nowStamp } from '../utils/time.js';
 import { getSettings } from './settings.js';
@@ -55,6 +56,7 @@ export function serializeBooking(row, { rules, now = nowLocal(), isAdmin = false
     included_minutes: Number(row.included_minutes),
     package_minutes: Number(row.package_minutes ?? 0),
     price_cents: Number(row.price_cents),
+    discount_cents: Number(row.discount_cents || 0),
     payment_status: row.payment_status,
     series_id: row.series_id,
     created_at: row.created_at,
@@ -116,8 +118,13 @@ export async function computePricing(conn, { user, room, date, minutes, excludeI
 
   const payable = minutes - included - pkg.used;
   const discount = plan ? Number(plan.room_discount_percent) : 0;
-  const price = Math.round(((Number(room.price_cents) * payable) / 60) * (1 - discount / 100));
+  const planned = Math.round(((Number(room.price_cents) * payable) / 60) * (1 - discount / 100));
+  // Desconto manual da recepção (prazo, usos e salas definidos no cadastro do cliente), sobre o que sobrou a pagar.
+  const manual = await bestDiscount(conn, { userId: user.id, roomId: room.id, baseCents: planned, excludeBookingId: excludeId });
+  const price = planned - (manual?.cents ?? 0);
   return {
+    discount_id: manual?.id ?? null,
+    discount_cents: manual?.cents ?? 0,
     included_minutes: included,
     package_minutes: pkg.used,
     package_allocations: pkg.allocations,
@@ -220,13 +227,13 @@ export async function createBookings({ actor, input }) {
       const r = await tx.run(
         `INSERT INTO bookings
           (code, room_id, user_id, date, start_time, end_time, start_at, end_at, status, title, notes, attendees,
-           total_minutes, included_minutes, package_minutes, price_cents, payment_status, series_id, created_by, created_at, updated_at, hold_until, guests)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           total_minutes, included_minutes, package_minutes, price_cents, payment_status, series_id, created_by, created_at, updated_at, hold_until, guests, discount_id, discount_cents)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           code, room.id, user.id, date, input.start_time, input.end_time, startAt, endAt, hold ? 'pending' : status,
           input.title || '', input.notes || '', input.attendees, minutes, pricing.included_minutes, pricing.package_minutes,
           pricing.price_cents, pricing.payment_status, seriesId, actor.id, nowStamp(), nowStamp(),
-          hold ? `${addMinutesAt(now.at, holdMinutes)}:00` : null, guestsJson,
+          hold ? `${addMinutesAt(now.at, holdMinutes)}:00` : null, guestsJson, pricing.discount_id, pricing.discount_cents,
         ],
       );
       await savePackageUse(tx, r.insertId, pricing.package_allocations);
@@ -311,11 +318,11 @@ export async function updateBooking({ actor, id, input }) {
     await tx.run(
       `UPDATE bookings SET room_id = ?, user_id = ?, date = ?, start_time = ?, end_time = ?, start_at = ?, end_at = ?,
               title = ?, notes = ?, attendees = ?, total_minutes = ?, included_minutes = ?, package_minutes = ?, price_cents = ?,
-              payment_status = ?, status = ?, guests = ?, updated_at = ? WHERE id = ?`,
+              discount_id = ?, discount_cents = ?, payment_status = ?, status = ?, guests = ?, updated_at = ? WHERE id = ?`,
       [
         room.id, user.id, date, start, end, `${date} ${start}`, `${date} ${end}`,
         input.title ?? current.title, input.notes ?? current.notes ?? '', attendees, minutes,
-        pricing.included_minutes, pricing.package_minutes, pricing.price_cents, payment, pending ? 'pending' : current.status, guestsToDb(nextList), nowStamp(), id,
+        pricing.included_minutes, pricing.package_minutes, pricing.price_cents, pricing.discount_id, pricing.discount_cents, payment, pending ? 'pending' : current.status, guestsToDb(nextList), nowStamp(), id,
       ],
     );
     await savePackageUse(tx, id, pricing.package_allocations);
@@ -413,8 +420,8 @@ export async function changeStatus({ actor, id, status }) {
       const pricing = await computePricing(tx, { user, room, date: row.date, minutes: Number(row.total_minutes), excludeId: id });
       await tx.run(
         `UPDATE bookings SET status = 'confirmed', cancelled_at = NULL, cancelled_by = NULL, cancel_reason = NULL,
-                included_minutes = ?, package_minutes = ?, price_cents = ?, payment_status = ?, updated_at = ? WHERE id = ?`,
-        [pricing.included_minutes, pricing.package_minutes, pricing.price_cents, pricing.payment_status, nowStamp(), id],
+                included_minutes = ?, package_minutes = ?, price_cents = ?, discount_id = ?, discount_cents = ?, payment_status = ?, updated_at = ? WHERE id = ?`,
+        [pricing.included_minutes, pricing.package_minutes, pricing.price_cents, pricing.discount_id, pricing.discount_cents, pricing.payment_status, nowStamp(), id],
       );
       await savePackageUse(tx, id, pricing.package_allocations);
       await revokeCancellationCredit(id, tx); // a reserva voltou: o crédito que ela tinha gerado sai do banco (se não foi usado)

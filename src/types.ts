@@ -122,6 +122,8 @@ export interface Booking {
   /** Minutos pagos com o saldo de um pacote de horas. */
   package_minutes: number;
   price_cents: number;
+  /** Quanto o desconto manual da recepção abateu nesta reserva (0 = sem desconto). */
+  discount_cents?: number;
   payment_status: PaymentStatus;
   series_id: string | null;
   created_at: string;
@@ -702,4 +704,21 @@ export interface ShiftPreview {
   room: { id: number; name: string };
   renewal: boolean;
   dates: { date: string; ok: boolean; reason: string }[];
+}
+
+/** Desconto manual dado pela recepção a um cliente (percentual ou valor fixo por reserva). */
+export interface ClientDiscount {
+  id: number;
+  user_id: number;
+  kind: 'percent' | 'fixed';
+  percent: number;
+  amount_cents: number;
+  max_uses: number;
+  used: number;
+  expires_on: string;
+  /** Vazio = vale em todas as salas. */
+  room_ids: number[];
+  note: string;
+  status: 'active' | 'expired' | 'exhausted' | 'cancelled';
+  created_at: string;
 }

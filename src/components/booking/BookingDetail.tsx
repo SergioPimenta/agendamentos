@@ -138,7 +138,10 @@ export function BookingDetail({ booking: b, admin, onClose, onEdit, onChanged }:
           )}
           {b.included_minutes > 0 && <Row label="Incluído no plano">{fmtDuration(b.included_minutes)}</Row>}
           {b.package_minutes > 0 && <Row label="Pago com pacote de horas">{fmtDuration(b.package_minutes)}</Row>}
-          <Row label="Valor">{b.price_cents > 0 ? fmtMoney(b.price_cents) : 'Sem cobrança'}</Row>
+          <Row label="Valor">
+            {b.price_cents > 0 ? fmtMoney(b.price_cents) : 'Sem cobrança'}
+            {(b.discount_cents ?? 0) > 0 && <span className="text-stone"> · desconto de {fmtMoney(b.discount_cents ?? 0)}</span>}
+          </Row>
           {b.notes && <Row label="Observações"><span className="font-normal whitespace-pre-wrap">{b.notes}</span></Row>}
           {b.status === 'cancelled' && b.cancel_reason && <Row label="Motivo do cancelamento">{b.cancel_reason}</Row>}
           {b.checked_in_at && <Row label="Check-in">{hhmm(b.checked_in_at)} <span className="font-normal text-stone">· {b.check_in_method ? METHOD[b.check_in_method] : ''}</span></Row>}

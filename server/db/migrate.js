@@ -846,6 +846,30 @@ const migrations = [
     id: '038_room_buffer_60',
     statements: () => [`UPDATE rooms SET buffer_minutes = 60 WHERE buffer_minutes = 0`],
   },
+  {
+    // Desconto manual por cliente: percentual ou valor fixo por reserva, com prazo, limite de usos e salas escolhidas.
+    // A reserva guarda qual desconto usou (discount_id) e quanto abateu (discount_cents); os usos são contados a partir dela.
+    id: '039_client_discounts',
+    statements: () => [
+      `CREATE TABLE IF NOT EXISTS client_discounts (
+        id ${pk()},
+        user_id INT NOT NULL,
+        kind VARCHAR(8) NOT NULL DEFAULT 'percent',
+        percent INT NOT NULL DEFAULT 0,
+        amount_cents INT NOT NULL DEFAULT 0,
+        max_uses INT NOT NULL DEFAULT 1,
+        expires_on VARCHAR(10) NOT NULL,
+        room_ids VARCHAR(200) NOT NULL DEFAULT '',
+        note VARCHAR(200) NOT NULL DEFAULT '',
+        active INT NOT NULL DEFAULT 1,
+        created_by INT NULL,
+        created_at VARCHAR(19) NOT NULL
+      )${tail()}`,
+      `CREATE INDEX idx_client_discounts_user ON client_discounts (user_id)`,
+      `ALTER TABLE bookings ADD COLUMN discount_id INT NULL`,
+      `ALTER TABLE bookings ADD COLUMN discount_cents INT NOT NULL DEFAULT 0`,
+    ],
+  },
 ];
 
 /**

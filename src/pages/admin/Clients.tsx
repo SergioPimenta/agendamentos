@@ -13,9 +13,10 @@ import { useApi, useDebounced } from '../../hooks/useApi';
 import { fmtDateFull, fmtDuration, fmtMoney, fmtMonth, todayStr } from '../../lib/format';
 import { api } from '../../services/api';
 import { PeopleSection } from './ClientPeople';
+import { DiscountsSection } from './ClientDiscounts';
 import { contractBadge } from '../../components/contracts/ContractBadge';
 import { ImportClientsModal } from './ImportClients';
-import type { AccessProfile, Booking, Client, ClientPerson, Contract, Plan, Statement } from '../../types';
+import type { AccessProfile, Booking, Client, ClientDiscount, ClientPerson, Contract, Plan, Statement } from '../../types';
 
 const PER_PAGE = 25;
 const emptyPerson = { name: '', gender: '', birth_date: '', cpf: '', rg: '', role: '', email: '', phone2: '', signs_contract: true };
@@ -280,6 +281,7 @@ interface Detail {
   user: Client;
   people: ClientPerson[];
   contracts: Contract[];
+  discounts: ClientDiscount[];
   statement: Statement;
   history: Booking[];
   lifetime: { bookings: number; minutes: number; amount_cents: number; pending_cents: number };
@@ -335,6 +337,8 @@ function ClientDetail({ id, onClose, onEdit, onChanged }: { id: number | null; o
             )}
 
             <PeopleSection userId={d.user.id} people={d.people} canEdit={canEdit} onChanged={() => { q.reload(); onChanged(); }} />
+
+            <DiscountsSection userId={d.user.id} discounts={d.discounts} canEdit={canEdit} onChanged={() => { q.reload(); onChanged(); }} />
 
             <div>
               <div className="mb-3 flex items-center justify-between gap-3">
