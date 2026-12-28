@@ -68,7 +68,8 @@ export function BookingDetail({ booking: b, admin, onClose, onEdit, onChanged }:
         title={b.room.name}
         subtitle={<span>{rel ? `${rel} · ` : ''}{fmtDateLong(b.date)}</span>}
         footer={
-          <>
+          <div className="flex w-full flex-col gap-3">
+            <div className="flex flex-col gap-2.5 empty:hidden sm:flex-row sm:flex-wrap sm:justify-end">
             {admin && b.status === 'pending' && !b.awaiting_payment && (
               <Button loading={busy} icon={<Check size={16} />} onClick={() => run(() => api.post(`/admin/bookings/${b.id}/status`, { status: 'confirmed' }), 'Reserva aprovada.')}>Aprovar</Button>
             )}
@@ -110,9 +111,14 @@ export function BookingDetail({ booking: b, admin, onClose, onEdit, onChanged }:
               </Button>
             )}
             {b.can_edit && onEdit && <Button variant="secondary" icon={<Pencil size={16} />} onClick={() => onEdit(b)}>Alterar</Button>}
-            {b.can_cancel && <Button variant="danger" icon={<X size={16} />} onClick={() => setCancelling(true)}>Cancelar reserva</Button>}
-            <Button variant="ghost" onClick={onClose}>Fechar</Button>
-          </>
+            </div>
+            <div className="flex items-center justify-between gap-3 border-t border-ink/8 pt-3">
+              {b.can_cancel
+                ? <Button variant="danger" size="sm" icon={<X size={15} />} onClick={() => setCancelling(true)}>Cancelar reserva</Button>
+                : <span />}
+              <Button variant="ghost" onClick={onClose}>Fechar</Button>
+            </div>
+          </div>
         }
       >
         <div className="mb-5 flex flex-wrap items-center gap-2.5">
